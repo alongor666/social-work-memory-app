@@ -180,7 +180,7 @@ function toMistakeQuestion(question: ReturnType<typeof findQuestionById>) {
   };
 }
 
-function createLoginRateLimiter(config: { maxAttempts: number; windowMs: number }) {
+export function createLoginRateLimiter(config: { maxAttempts: number; windowMs: number }) {
   const buckets = new Map<string, { count: number; resetAt: number }>();
 
   function getKey(req: Request): string {
@@ -190,6 +190,7 @@ function createLoginRateLimiter(config: { maxAttempts: number; windowMs: number 
   function getBucket(req: Request) {
     const key = getKey(req);
     const now = Date.now();
+    pruneExpiredBuckets(now);
     const current = buckets.get(key);
     if (!current || current.resetAt <= now) {
       const next = { count: 0, resetAt: now + config.windowMs };
@@ -197,6 +198,14 @@ function createLoginRateLimiter(config: { maxAttempts: number; windowMs: number 
       return next;
     }
     return current;
+  }
+
+  function pruneExpiredBuckets(now = Date.now()): void {
+    for (const [key, bucket] of buckets) {
+      if (bucket.resetAt <= now) {
+        buckets.delete(key);
+      }
+    }
   }
 
   return {
@@ -210,6 +219,10 @@ function createLoginRateLimiter(config: { maxAttempts: number; windowMs: number 
     },
     recordSuccess(req: Request): void {
       buckets.delete(getKey(req));
+    },
+    bucketCount(): number {
+      pruneExpiredBuckets();
+      return buckets.size;
     },
   };
 }

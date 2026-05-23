@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Server } from 'node:http';
 import bcrypt from 'bcrypt';
+import type { Request as ExpressRequest } from 'express';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SocialWorkQuestion } from '../src/shared/quiz-engine';
 
@@ -117,6 +118,25 @@ describe('social work API', () => {
   });
 });
 
+describe('login rate limiter', () => {
+  it('prunes expired buckets when handling new requests', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(1_700_000_000_000);
+    const { createLoginRateLimiter } = await import('../src/server/create-app');
+    const limiter = createLoginRateLimiter({ maxAttempts: 5, windowMs: 60_000 });
+
+    limiter.recordFailure(fakeRequest('192.0.2.1'));
+    limiter.recordFailure(fakeRequest('192.0.2.2'));
+    expect(limiter.bucketCount()).toBe(2);
+
+    vi.advanceTimersByTime(60_001);
+    limiter.assertAllowed(fakeRequest('192.0.2.3'));
+
+    expect(limiter.bucketCount()).toBe(1);
+    vi.useRealTimers();
+  });
+});
+
 async function startServer(rateLimit?: { maxAttempts: number; windowMs: number }): Promise<TestServer> {
   vi.resetModules();
   process.env.SOCIAL_WORK_USERS_JSON = JSON.stringify({
@@ -163,4 +183,11 @@ function requestJson(url: string, init: RequestInit = {}): Promise<Response> {
       ...init.headers,
     },
   });
+}
+
+function fakeRequest(ip: string) {
+  return {
+    ip,
+    socket: { remoteAddress: ip },
+  } as unknown as ExpressRequest;
 }
