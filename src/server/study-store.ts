@@ -4,6 +4,8 @@ import { dirname } from 'node:path';
 import bcrypt from 'bcrypt';
 import type { ProgressRow } from '../shared/quiz-engine.js';
 
+const STORE_WARN_THRESHOLD_BYTES = 10 * 1024 * 1024;
+
 export interface StudyLearner {
   id: string;
   displayName: string;
@@ -197,7 +199,11 @@ export class StudyStore {
 
   private flush(): void {
     const tmpPath = `${this.storePath}.tmp`;
-    writeFileSync(tmpPath, `${JSON.stringify(this.data, null, 2)}\n`, 'utf8');
+    const serialized = `${JSON.stringify(this.data, null, 2)}\n`;
+    if (Buffer.byteLength(serialized, 'utf8') > STORE_WARN_THRESHOLD_BYTES) {
+      console.warn(`StudyStore data file exceeds ${STORE_WARN_THRESHOLD_BYTES} bytes; consider migrating storage.`);
+    }
+    writeFileSync(tmpPath, serialized, 'utf8');
     renameSync(tmpPath, this.storePath);
   }
 }

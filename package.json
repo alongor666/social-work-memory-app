@@ -7,10 +7,12 @@
     "dev": "concurrently \"npm:dev:server\" \"npm:dev:client\"",
     "dev:client": "vite",
     "dev:server": "tsx watch src/server/app.ts",
-    "build": "npm run build:client && npm run build:server",
+    "build": "npm run typecheck && npm run build:client && npm run build:server",
     "build:client": "vite build",
     "build:server": "tsc -p tsconfig.server.json",
+    "typecheck": "tsc --noEmit",
     "start": "node dist/server/server/app.js",
+    "quality:questions": "tsx scripts/check-question-quality.ts",
     "test": "vitest run"
   },
   "dependencies": {

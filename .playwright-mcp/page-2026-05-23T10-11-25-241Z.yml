@@ -1,0 +1,30 @@
+- generic [ref=e4]:
+  - generic [ref=e6]:
+    - img [ref=e7]
+    - generic [ref=e15]: Daisy · 社工记忆
+  - generic [ref=e17]:
+    - img [ref=e19]
+    - generic [ref=e27]:
+      - paragraph [ref=e28]: 欢迎回来
+      - heading "把题目 记住一点。" [level=1] [ref=e29]:
+        - text: 把题目
+        - text: 记住一点。
+      - paragraph [ref=e30]:
+        - text: 记忆刷题，只为社工中级。
+        - text: 登录后进度会保存，换设备也能续上。
+      - generic [ref=e31]:
+        - generic [ref=e32]:
+          - generic [ref=e33]: 用户名
+          - textbox "用户名" [ref=e34]:
+            - /placeholder: 登录名
+        - generic [ref=e35]:
+          - generic [ref=e36]: 密码
+          - textbox "密码" [ref=e37]:
+            - /placeholder: 至少 4 位
+      - button "登录" [disabled] [ref=e38]:
+        - text: 登录
+        - img [ref=e39]
+      - paragraph [ref=e41]: 未授权用户暂不开放注册。
+  - paragraph [ref=e43]:
+    - text: "\"记得越牢的，从来不是看过最多遍的，"
+    - text: 是错过又遇上的。"
