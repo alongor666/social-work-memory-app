@@ -1,16 +1,26 @@
-import React, { useMemo } from 'react';
-import type { PublicSocialWorkQuestion } from '../../shared/quiz-engine';
+import React, { useMemo, useState } from 'react';
+import type { KnowledgePoint } from '../../shared/knowledge-base';
+import { SUBJECT_CATEGORIES, type PublicSocialWorkQuestion, type SubjectCategory } from '../../shared/quiz-engine';
 import type { MistakeBookItem } from '../api';
-import { IconArrowL, IconArrowR, IconDaisy, IconTrendDn, IconTrendUp, SectionHead } from '../components/ui';
+import { IconArrowL, IconArrowR, IconBookmark, IconCheck2, IconDaisy, IconTrendDn, IconTrendUp, SectionHead } from '../components/ui';
+
+type MistakeFilter = 'all' | 'bookmarked' | SubjectCategory;
 
 export const MistakesScreen: React.FC<{
   mistakes: MistakeBookItem[];
+  bookmarkedMistakes: MistakeBookItem[];
+  knowledgePoints: Record<string, KnowledgePoint>;
   onPractice: (qs: PublicSocialWorkQuestion[]) => void;
+  onToggleBookmark: (item: MistakeBookItem) => void;
+  onMarkMastered: (item: MistakeBookItem) => void;
   onHome: () => void;
-}> = ({ mistakes, onPractice, onHome }) => {
+}> = ({ mistakes, bookmarkedMistakes, knowledgePoints, onPractice, onToggleBookmark, onMarkMastered, onHome }) => {
+  const [filter, setFilter] = useState<MistakeFilter>('all');
   const sorted = useMemo(() =>
-    [...mistakes].sort((a, b) => (b.wrong - b.correct * 0.5) - (a.wrong - a.correct * 0.5)),
-    [mistakes],
+    (filter === 'bookmarked' ? bookmarkedMistakes : mistakes)
+      .filter((item) => isVisibleByFilter(item, filter))
+      .sort((a, b) => (b.wrong - b.correct * 0.5) - (a.wrong - a.correct * 0.5)),
+    [mistakes, bookmarkedMistakes, filter],
   );
 
   return (
@@ -56,13 +66,30 @@ export const MistakesScreen: React.FC<{
 
         <div className="page-pad" style={{ paddingTop: 18 }}>
           <SectionHead title="按紧急度排序" />
+          <div style={{ display: 'flex', gap: 8, overflowX: 'auto', padding: '8px 0 2px' }}>
+            <FilterButton active={filter === 'all'} onClick={() => setFilter('all')}>全部</FilterButton>
+            <FilterButton active={filter === 'bookmarked'} onClick={() => setFilter('bookmarked')}>收藏</FilterButton>
+            {SUBJECT_CATEGORIES.map((subject) => (
+              <FilterButton key={subject.id} active={filter === subject.id} onClick={() => setFilter(subject.id)}>
+                {subject.label}
+              </FilterButton>
+            ))}
+          </div>
           <div style={{ marginTop: 8, display: 'flex', flexDirection: 'column', gap: 10 }}>
             {sorted.length === 0 ? (
               <div className="card-flat" style={{ textAlign: 'center', padding: 28 }}>
                 <IconDaisy size={36} />
                 <p className="muted" style={{ marginTop: 10 }}>错题本空着。这种空，比满还难维持。</p>
               </div>
-            ) : sorted.map((m) => <MistakeCard key={m.knowledgePointId} m={m} />)}
+            ) : sorted.map((m) => (
+              <MistakeCard
+                key={m.knowledgePointId}
+                m={m}
+                knowledgePoint={knowledgePoints[m.knowledgePointId]}
+                onToggleBookmark={() => onToggleBookmark(m)}
+                onMarkMastered={() => onMarkMastered(m)}
+              />
+            ))}
           </div>
         </div>
         <div style={{ height: 112 }} />
@@ -81,7 +108,12 @@ export const MistakesScreen: React.FC<{
   );
 };
 
-const MistakeCard: React.FC<{ m: MistakeBookItem }> = ({ m }) => {
+const MistakeCard: React.FC<{
+  m: MistakeBookItem;
+  knowledgePoint?: KnowledgePoint;
+  onToggleBookmark: () => void;
+  onMarkMastered: () => void;
+}> = ({ m, knowledgePoint, onToggleBookmark, onMarkMastered }) => {
   const isWarm = m.streakCorrect === 0 && m.wrong > 2;
   const isCool = m.streakCorrect >= 1;
   const heatColor = isWarm ? 'var(--brick)' : isCool ? 'var(--sage)' : 'var(--daisy-deep)';
@@ -103,6 +135,16 @@ const MistakeCard: React.FC<{ m: MistakeBookItem }> = ({ m }) => {
           </div>
         </div>
         <div className="rule" style={{ margin: '12px 0' }} />
+        <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
+          <button className="btn" onClick={onToggleBookmark} style={{ height: 34, padding: '0 12px', fontSize: 12 }}>
+            <IconBookmark size={14} color={m.bookmarked ? 'var(--brick)' : 'var(--ink-3)'} />
+            {m.bookmarked ? '已收藏' : '收藏'}
+          </button>
+          <button className="btn" onClick={onMarkMastered} style={{ height: 34, padding: '0 12px', fontSize: 12 }}>
+            <IconCheck2 size={14} color="var(--sage)" />
+            标记掌握
+          </button>
+        </div>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
           <div style={{ display: 'flex', gap: 16 }}>
             <MicroStat label="错过" value={m.wrong} />
@@ -127,10 +169,74 @@ const MistakeCard: React.FC<{ m: MistakeBookItem }> = ({ m }) => {
             </div>
           </div>
         )}
+        {knowledgePoint && (
+          <details style={{ marginTop: 12, borderTop: '1px dashed var(--rule-strong)', paddingTop: 12 }}>
+            <summary style={{ cursor: 'pointer', fontSize: 12, fontWeight: 600, color: 'var(--ink)' }}>
+              知识点详情 · {knowledgePoint.title}
+            </summary>
+            <div style={{ marginTop: 10, display: 'grid', gap: 8, fontSize: 12, lineHeight: 1.65, color: 'var(--ink-2)' }}>
+              <div><strong style={{ color: 'var(--ink)' }}>核心</strong> · {knowledgePoint.core}</div>
+              <div><strong style={{ color: 'var(--ink)' }}>训练定位</strong> · {knowledgePoint.application}</div>
+              <div><strong style={{ color: 'var(--ink)' }}>易错点</strong> · {knowledgePoint.commonTrap}</div>
+              <div><strong style={{ color: 'var(--ink)' }}>权威依据</strong> · {knowledgePoint.sourceAuthority}</div>
+            </div>
+          </details>
+        )}
+        <details style={{ marginTop: 12, borderTop: '1px dashed var(--rule-strong)', paddingTop: 12 }}>
+          <summary style={{ cursor: 'pointer', fontSize: 12, fontWeight: 600, color: 'var(--ink)' }}>
+            错题历史 · {m.history.length} 次
+          </summary>
+          <div style={{ marginTop: 10, display: 'grid', gap: 10 }}>
+            <p style={{ fontSize: 13, lineHeight: 1.6, color: 'var(--ink-2)' }}>{m.question.question}</p>
+            {m.question.explanation && (
+              <p style={{ fontSize: 12, lineHeight: 1.65, color: 'var(--ink-3)' }}>解析 · {m.question.explanation}</p>
+            )}
+            {m.history.map((item) => (
+              <div key={`${item.questionId}-${item.answeredAt}`} className="card-flat" style={{ padding: 10 }}>
+                <div style={{ fontSize: 11, color: 'var(--ink-3)', marginBottom: 4 }}>
+                  {new Date(item.answeredAt).toLocaleString()}
+                </div>
+                <div style={{ fontSize: 12, lineHeight: 1.65, color: 'var(--ink-2)' }}>
+                  <div><strong style={{ color: 'var(--brick)' }}>错选</strong> · {formatAnswer(item.selectedAnswer)}</div>
+                  <div><strong style={{ color: 'var(--sage)' }}>正解</strong> · {formatAnswer(item.correctAnswer)}</div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </details>
       </div>
     </article>
   );
 };
+
+const FilterButton: React.FC<{ active: boolean; onClick: () => void; children: React.ReactNode }> = ({ active, onClick, children }) => (
+  <button
+    onClick={onClick}
+    style={{
+      whiteSpace: 'nowrap',
+      height: 34,
+      padding: '0 12px',
+      borderRadius: 'var(--r-2)',
+      border: `1px solid ${active ? 'var(--ink)' : 'var(--rule)'}`,
+      background: active ? 'var(--ink)' : 'var(--card-2)',
+      color: active ? 'var(--paper)' : 'var(--ink-2)',
+      fontSize: 12,
+    }}
+  >
+    {children}
+  </button>
+);
+
+function isVisibleByFilter(item: MistakeBookItem, filter: MistakeFilter): boolean {
+  if (filter === 'all') return true;
+  if (filter === 'bookmarked') return item.bookmarked;
+  return item.question.subject === SUBJECT_CATEGORIES.find((subject) => subject.id === filter)?.subject;
+}
+
+function formatAnswer(value: unknown): string {
+  if (Array.isArray(value)) return value.map(String).join(' · ');
+  return String(value);
+}
 
 const MicroStat: React.FC<{ label: string; value: number; suffix?: string }> = ({ label, value, suffix }) => (
   <div>

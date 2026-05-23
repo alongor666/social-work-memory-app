@@ -32,6 +32,24 @@ export interface MistakeBookItem {
   streakCorrect: number;
   lastAnsweredAt: number;
   lastWrongAt: number;
+  bookmarked: boolean;
+  masteredAt?: number;
+  history: MistakeHistoryItem[];
+}
+
+export interface MistakeHistoryItem {
+  questionId: string;
+  selectedAnswer: unknown;
+  correctAnswer: unknown;
+  answeredAt: number;
+}
+
+interface MistakeState {
+  learnerId: string;
+  knowledgePointId: string;
+  bookmarked: boolean;
+  masteredAt?: number;
+  updatedAt: number;
 }
 
 export interface StoredQuizSession {
@@ -49,6 +67,7 @@ interface StoredLearner extends StudyLearner {
   studyCodeHash: string;
   createdAt: string;
   updatedAt: string;
+  disabledAt?: string;
 }
 
 interface StoredSession {
@@ -64,6 +83,7 @@ interface StoreData {
   learners: StoredLearner[];
   sessions: StoredSession[];
   quizSessions: StoredQuizSession[];
+  mistakeStates: MistakeState[];
   answerHistory: AnswerInput[];
   progress: Record<string, Record<string, ProgressRow>>;
 }
@@ -100,17 +120,49 @@ export class StudyStore {
     return toPublicLearner(learner);
   }
 
+  createLearner(displayName: string, studyCodeHash: string): StudyLearner {
+    const normalizedName = normalizeDisplayName(displayName);
+    const existing = this.findStoredLearnerByName(normalizedName);
+    if (existing) {
+      throw new Error('用户已存在');
+    }
+    const learner: StoredLearner = {
+      id: crypto.randomUUID(),
+      displayName: normalizedName,
+      studyCodeHash,
+      createdAt: nowIso(),
+      updatedAt: nowIso(),
+    };
+    this.data.learners.push(learner);
+    this.flush();
+    return toPublicLearner(learner);
+  }
+
   loginLearner(displayName: string, studyCode: string): StudyLearner {
     const normalizedName = normalizeDisplayName(displayName);
     const learner = this.findStoredLearnerByName(normalizedName);
-    if (!learner || !bcrypt.compareSync(studyCode, learner.studyCodeHash)) {
+    if (!learner || learner.disabledAt || !bcrypt.compareSync(studyCode, learner.studyCodeHash)) {
       throw new Error('用户名或密码错误');
     }
     return toPublicLearner(learner);
   }
 
+  hasLearnerDisplayName(displayName: string): boolean {
+    return Boolean(this.findStoredLearnerByName(normalizeDisplayName(displayName)));
+  }
+
+  isLearnerDisabled(learnerId: string): boolean {
+    return Boolean(this.getStoredLearner(learnerId).disabledAt);
+  }
+
+  isLearnerDisplayNameDisabled(displayName: string): boolean {
+    return Boolean(this.findStoredLearnerByName(normalizeDisplayName(displayName))?.disabledAt);
+  }
+
   createSession(learnerId: string, ttlMs = DEFAULT_SESSION_TTL_MS): string {
-    this.ensureLearner(learnerId);
+    if (this.getStoredLearner(learnerId).disabledAt) {
+      throw new Error('用户已禁用');
+    }
     const createdAt = Date.now();
     const token = `sws_${crypto.randomBytes(32).toString('hex')}`;
     this.data.sessions.push({
@@ -130,7 +182,7 @@ export class StudyStore {
     if (!session) return null;
     if (session.revokedAt || isExpired(session.expiresAt)) return null;
     const learner = this.data.learners.find((item) => item.id === session.learnerId);
-    if (!learner) return null;
+    if (!learner || learner.disabledAt) return null;
     session.lastSeenAt = nowIso();
     this.flush();
     return toPublicLearner(learner);
@@ -225,20 +277,74 @@ export class StudyStore {
     return cloneJson(this.data.progress[learnerId] ?? {});
   }
 
-  getMistakeBook(learnerId: string): MistakeBookItem[] {
+  listLearners(): Array<StudyLearner & { createdAt: string; updatedAt: string; disabledAt?: string }> {
+    return this.data.learners.map((learner) => ({
+      id: learner.id,
+      displayName: learner.displayName,
+      createdAt: learner.createdAt,
+      updatedAt: learner.updatedAt,
+      disabledAt: learner.disabledAt,
+    }));
+  }
+
+  setLearnerDisabled(learnerId: string, disabled: boolean, updatedAt = Date.now()): StudyLearner & { disabledAt?: string } {
+    const learner = this.getStoredLearner(learnerId);
+    if (disabled) {
+      learner.disabledAt = isoFromMs(updatedAt);
+      this.revokeLearnerSessions(learnerId);
+    } else {
+      delete learner.disabledAt;
+    }
+    learner.updatedAt = isoFromMs(updatedAt);
+    this.flush();
+    return { ...toPublicLearner(learner), disabledAt: learner.disabledAt };
+  }
+
+  resetLearnerPassword(learnerId: string, studyCodeHash: string): StudyLearner {
+    const learner = this.getStoredLearner(learnerId);
+    learner.studyCodeHash = studyCodeHash;
+    learner.updatedAt = nowIso();
+    this.revokeLearnerSessions(learnerId);
+    this.flush();
+    return toPublicLearner(learner);
+  }
+
+  getLearnerSummary(learnerId: string): {
+    learner: StudyLearner & { disabledAt?: string };
+    attempts: number;
+    correct: number;
+    accuracy: number;
+    mistakeKnowledgePoints: number;
+  } {
+    const learner = this.getStoredLearner(learnerId);
+    const progress = Object.values(this.data.progress[learnerId] ?? {});
+    const attempts = progress.reduce((sum, row) => sum + row.attempts, 0);
+    const correct = progress.reduce((sum, row) => sum + row.correct, 0);
+    return {
+      learner: { ...toPublicLearner(learner), disabledAt: learner.disabledAt },
+      attempts,
+      correct,
+      accuracy: attempts === 0 ? 0 : correct / attempts,
+      mistakeKnowledgePoints: this.getMistakeBook(learnerId).length,
+    };
+  }
+
+  getMistakeBook(learnerId: string, options: { bookmarkedOnly?: boolean } = {}): MistakeBookItem[] {
     this.ensureLearner(learnerId);
     const progress = this.data.progress[learnerId] ?? {};
-    const latestWrongByKnowledgePoint = new Map<string, AnswerInput>();
+    const wrongHistoryByKnowledgePoint = new Map<string, AnswerInput[]>();
     for (const answer of this.data.answerHistory) {
       if (answer.learnerId !== learnerId || answer.isCorrect) continue;
-      const current = latestWrongByKnowledgePoint.get(answer.knowledgePointId);
-      if (!current || current.answeredAt < answer.answeredAt) {
-        latestWrongByKnowledgePoint.set(answer.knowledgePointId, answer);
-      }
+      const rows = wrongHistoryByKnowledgePoint.get(answer.knowledgePointId) ?? [];
+      rows.push(answer);
+      wrongHistoryByKnowledgePoint.set(answer.knowledgePointId, rows);
     }
 
-    return [...latestWrongByKnowledgePoint.entries()]
-      .map(([knowledgePointId, answer]) => {
+    return [...wrongHistoryByKnowledgePoint.entries()]
+      .map(([knowledgePointId, history]) => {
+        const sortedHistory = [...history].sort((a, b) => b.answeredAt - a.answeredAt);
+        const answer = sortedHistory[0];
+        const state = this.getMistakeState(learnerId, knowledgePointId);
         const row = progress[knowledgePointId] ?? {
           attempts: 0,
           correct: 0,
@@ -255,10 +361,54 @@ export class StudyStore {
           streakCorrect: row.streakCorrect,
           lastAnsweredAt: row.lastAnsweredAt,
           lastWrongAt: answer.answeredAt,
+          bookmarked: state.bookmarked,
+          masteredAt: state.masteredAt,
+          history: sortedHistory.map((item) => ({
+            questionId: item.questionId,
+            selectedAnswer: cloneJson(item.selectedAnswer),
+            correctAnswer: cloneJson(item.correctAnswer),
+            answeredAt: item.answeredAt,
+          })),
         };
       })
-      .filter((item) => item.wrong > 0 && item.streakCorrect < 2)
+      .filter((item) => options.bookmarkedOnly
+        ? item.bookmarked
+        : item.wrong > 0 && item.streakCorrect < 2 && !item.masteredAt)
       .sort((a, b) => b.lastWrongAt - a.lastWrongAt);
+  }
+
+  updateMistakeState(input: {
+    learnerId: string;
+    knowledgePointId: string;
+    bookmarked?: boolean;
+    mastered?: boolean;
+    updatedAt?: number;
+  }): MistakeState {
+    this.ensureLearner(input.learnerId);
+    const existing = this.data.mistakeStates.find((item) =>
+      item.learnerId === input.learnerId && item.knowledgePointId === input.knowledgePointId);
+    const updatedAt = input.updatedAt ?? Date.now();
+    const state = existing ?? {
+      learnerId: input.learnerId,
+      knowledgePointId: input.knowledgePointId,
+      bookmarked: false,
+      updatedAt,
+    };
+    if (input.bookmarked !== undefined) state.bookmarked = input.bookmarked;
+    if (input.mastered !== undefined) {
+      if (input.mastered) state.masteredAt = updatedAt;
+      else delete state.masteredAt;
+    }
+    state.updatedAt = updatedAt;
+    if (!existing) this.data.mistakeStates.push(state);
+    this.flush();
+    return cloneJson(state);
+  }
+
+  private getMistakeState(learnerId: string, knowledgePointId: string): MistakeState {
+    return this.data.mistakeStates.find((item) =>
+      item.learnerId === learnerId && item.knowledgePointId === knowledgePointId)
+      ?? { learnerId, knowledgePointId, bookmarked: false, updatedAt: 0 };
   }
 
   private findStoredLearnerByName(displayName: string): StoredLearner | undefined {
@@ -271,11 +421,26 @@ export class StudyStore {
     }
   }
 
+  private getStoredLearner(learnerId: string): StoredLearner {
+    const learner = this.data.learners.find((item) => item.id === learnerId);
+    if (!learner) throw new Error('学习用户不存在');
+    return learner;
+  }
+
+  private revokeLearnerSessions(learnerId: string): void {
+    const revokedAt = nowIso();
+    for (const session of this.data.sessions) {
+      if (session.learnerId === learnerId && !session.revokedAt) {
+        session.revokedAt = revokedAt;
+      }
+    }
+  }
+
   private load(): StoreData {
     try {
       return normalizeStoreData(JSON.parse(readFileSync(this.storePath, 'utf8')) as Partial<StoreData>);
     } catch {
-      return { learners: [], sessions: [], quizSessions: [], answerHistory: [], progress: {} };
+      return { learners: [], sessions: [], quizSessions: [], mistakeStates: [], answerHistory: [], progress: {} };
     }
   }
 
@@ -326,6 +491,7 @@ function normalizeStoreData(data: Partial<StoreData>): StoreData {
       expiresAt: session.expiresAt ?? isoFromMs(new Date(session.createdAt).getTime() + DEFAULT_SESSION_TTL_MS),
     })),
     quizSessions: data.quizSessions ?? [],
+    mistakeStates: data.mistakeStates ?? [],
     answerHistory: data.answerHistory ?? [],
     progress: data.progress ?? {},
   };

@@ -1,5 +1,6 @@
 import React, { useMemo } from 'react';
 import type { PublicSocialWorkQuestion, SocialWorkQuestion } from '../../shared/quiz-engine';
+import type { KnowledgePoint } from '../../shared/knowledge-base';
 import type { AnswerRecord } from '../types';
 import { IconArrowR, IconCheck, IconClose, IconDots, IconX, StepProgress, TUTOR_CONSOLE, TUTOR_PRAISE } from '../components/ui';
 
@@ -9,12 +10,13 @@ export const QuizScreen: React.FC<{
   selected: unknown;
   submitted: boolean;
   lastResult: AnswerRecord | null;
+  knowledgePoint?: KnowledgePoint;
   onSelect: (q: PublicSocialWorkQuestion, id: string) => void;
   onSubmit: () => void;
   onNext: () => void;
   onQuit: () => void;
   submitting: boolean;
-}> = ({ session, currentIndex, selected, submitted, lastResult, onSelect, onSubmit, onNext, onQuit, submitting }) => {
+}> = ({ session, currentIndex, selected, submitted, lastResult, knowledgePoint, onSelect, onSubmit, onNext, onQuit, submitting }) => {
   const q = session[currentIndex];
   if (!q) return null;
   const total = session.length;
@@ -92,7 +94,7 @@ export const QuizScreen: React.FC<{
 
         {submitted && lastResult && (
           <div style={{ padding: '4px 18px 24px' }}>
-            <FeedbackCard result={lastResult} q={q} tutorLine={line} />
+            <FeedbackCard result={lastResult} q={q} knowledgePoint={knowledgePoint} tutorLine={line} />
           </div>
         )}
         <div style={{ height: 110 }} />
@@ -151,8 +153,9 @@ const OptionRow: React.FC<{
 const FeedbackCard: React.FC<{
   result: AnswerRecord;
   q: PublicSocialWorkQuestion;
+  knowledgePoint?: KnowledgePoint;
   tutorLine: string | null;
-}> = ({ result, q, tutorLine }) => {
+}> = ({ result, q, knowledgePoint, tutorLine }) => {
   const accent = result.isCorrect ? 'var(--sage)' : 'var(--brick)';
   const accentBg = result.isCorrect ? 'var(--sage-soft)' : 'var(--brick-soft)';
   const ans = Array.isArray(result.correctAnswer) ? result.correctAnswer.join(' · ') : result.correctAnswer;
@@ -175,6 +178,19 @@ const FeedbackCard: React.FC<{
           <span style={{ fontFamily: 'var(--serif)', fontWeight: 600, fontSize: 18, color: 'var(--ink)' }}>{ans}</span>
         </div>
         <p style={{ marginTop: 12, fontSize: 14, lineHeight: 1.7, color: 'var(--ink-2)' }}>{result.explanation}</p>
+        {knowledgePoint && (
+          <details style={{ marginTop: 14, border: '1px solid var(--rule)', borderRadius: 'var(--r-2)', background: 'var(--card-2)', padding: '12px 14px' }}>
+            <summary style={{ cursor: 'pointer', fontSize: 12, fontWeight: 600, color: 'var(--ink)', letterSpacing: '0.04em' }}>
+              知识点详情 · {knowledgePoint.title}
+            </summary>
+            <div style={{ marginTop: 10, display: 'grid', gap: 8, fontSize: 12, lineHeight: 1.65, color: 'var(--ink-2)' }}>
+              <div><strong style={{ color: 'var(--ink)' }}>核心</strong> · {knowledgePoint.core}</div>
+              <div><strong style={{ color: 'var(--ink)' }}>训练定位</strong> · {knowledgePoint.application}</div>
+              <div><strong style={{ color: 'var(--ink)' }}>易错点</strong> · {knowledgePoint.commonTrap}</div>
+              <div><strong style={{ color: 'var(--ink)' }}>权威依据</strong> · {knowledgePoint.sourceAuthority}</div>
+            </div>
+          </details>
+        )}
         <div style={{ marginTop: 14, fontSize: 12, color: 'var(--ink-3)', lineHeight: 1.65 }}>
           <div><strong style={{ color: 'var(--ink-2)' }}>训练定位</strong> · {[q.examCategory, q.practiceFocus].filter(Boolean).join(' · ')}</div>
           <div style={{ marginTop: 4 }}><strong style={{ color: 'var(--ink-2)' }}>权威依据</strong> · {q.sourceAuthority ?? q.source}</div>

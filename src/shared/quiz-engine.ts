@@ -78,6 +78,19 @@ export function createSession(
   return createFixedCountSession(scopedBank, progress, random);
 }
 
+export function createSessionFromKnowledgePoints(
+  bank: PublicSocialWorkQuestion[],
+  knowledgePointIds: string[],
+  random: () => number = Math.random,
+): PublicSocialWorkQuestion[] {
+  const groups = groupQuestionsByKnowledgePoint(bank);
+  return knowledgePointIds.map((knowledgePointId) => {
+    const questions = groups.get(knowledgePointId);
+    if (!questions?.length) throw new Error(`知识点 ${knowledgePointId} 暂无题目`);
+    return questions[Math.floor(random() * questions.length)];
+  });
+}
+
 export function filterQuestionsByCategory(
   bank: PublicSocialWorkQuestion[],
   category: SubjectCategory,

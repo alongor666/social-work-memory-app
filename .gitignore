@@ -8,4 +8,5 @@ data/*
 coverage/
 *.log
 .DS_Store
-
+.playwright-mcp/
+verify-*.png

@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { SUBJECT_CATEGORIES, type ProgressMap, type PublicSocialWorkQuestion, type SubjectCategory } from '../shared/quiz-engine';
-import { clearStoredAuth, createQuizSession, fetchCurrentQuizSession, fetchMistakes, fetchProgress, fetchQuestions, loadStoredAuth, loginLearner, logoutLearner, recordAnswer, saveStoredAuth, type MistakeBookItem, type QuizSessionPayload, type StudyLearner } from './api';
+import type { KnowledgePoint } from '../shared/knowledge-base';
+import { clearStoredAuth, createQuizSession, fetchCurrentQuizSession, fetchKnowledgePoints, fetchMistakes, fetchProgress, fetchQuestions, fetchReviewPlan, loadStoredAuth, loginLearner, logoutLearner, recordAnswer, saveStoredAuth, updateMistakeState, type MistakeBookItem, type QuizSessionPayload, type ReviewPlanPayload, type StudyLearner } from './api';
 import { IconDaisy } from './components/ui';
 import { HomeScreen } from './screens/HomeScreen';
 import { LoginScreen } from './screens/LoginScreen';
@@ -13,8 +14,11 @@ type Mode = 'home' | 'quiz' | 'result' | 'mistakes';
 
 export const App: React.FC = () => {
   const [questions, setQuestions] = useState<PublicSocialWorkQuestion[]>([]);
+  const [knowledgePoints, setKnowledgePoints] = useState<KnowledgePoint[]>([]);
   const [progress,  setProgress]  = useState<ProgressMap>({});
   const [mistakes,  setMistakes]  = useState<MistakeBookItem[]>([]);
+  const [bookmarkedMistakes, setBookmarkedMistakes] = useState<MistakeBookItem[]>([]);
+  const [reviewPlan, setReviewPlan] = useState<ReviewPlanPayload | null>(null);
   const [learner,   setLearner]   = useState<StudyLearner | null>(null);
   const [token,     setToken]     = useState('');
   const [mode,      setMode]      = useState<Mode>('home');
@@ -47,6 +51,9 @@ export const App: React.FC = () => {
       setToken('');
       setProgress({});
       setMistakes([]);
+      setBookmarkedMistakes([]);
+      setKnowledgePoints([]);
+      setReviewPlan(null);
       setMode('home');
       setError('学习会话已失效，请重新登录');
     };
@@ -60,10 +67,13 @@ export const App: React.FC = () => {
       try {
         const stored = loadStoredAuth();
         if (stored) {
-          const [questionRows, progressRows, mistakeRows, currentSession] = await Promise.all([
+          const [questionRows, progressRows, mistakeRows, bookmarkedRows, knowledgeRows, reviewRows, currentSession] = await Promise.all([
             fetchQuestions(stored.token),
             fetchProgress(stored.token),
             fetchMistakes(stored.token),
+            fetchMistakes(stored.token, 'bookmarked'),
+            fetchKnowledgePoints(stored.token),
+            fetchReviewPlan(stored.token),
             fetchCurrentQuizSession(stored.token),
           ]);
           if (!active) return;
@@ -72,6 +82,9 @@ export const App: React.FC = () => {
           setToken(stored.token);
           setProgress(progressRows);
           setMistakes(mistakeRows);
+          setBookmarkedMistakes(bookmarkedRows);
+          setKnowledgePoints(knowledgeRows);
+          setReviewPlan(reviewRows);
           setServerSession(currentSession);
         }
       } catch (err) {
@@ -114,12 +127,20 @@ export const App: React.FC = () => {
     }));
   }, [questions, progress]);
 
+  const knowledgePointMap = useMemo(() =>
+    Object.fromEntries(knowledgePoints.map((item) => [item.id, item])),
+    [knowledgePoints],
+  );
+
   async function handleLogin(displayName: string, studyCode: string) {
     setError('');
     const payload = await loginLearner(displayName, studyCode);
-    const [questionRows, mistakeRows] = await Promise.all([
+    const [questionRows, mistakeRows, bookmarkedRows, knowledgeRows, reviewRows] = await Promise.all([
       fetchQuestions(payload.token),
       fetchMistakes(payload.token),
+      fetchMistakes(payload.token, 'bookmarked'),
+      fetchKnowledgePoints(payload.token),
+      fetchReviewPlan(payload.token),
     ]);
     const currentSession = await fetchCurrentQuizSession(payload.token);
     setQuestions(questionRows);
@@ -127,6 +148,9 @@ export const App: React.FC = () => {
     setToken(payload.token);
     setProgress(payload.progress);
     setMistakes(mistakeRows);
+    setBookmarkedMistakes(bookmarkedRows);
+    setKnowledgePoints(knowledgeRows);
+    setReviewPlan(reviewRows);
     setServerSession(currentSession);
     saveStoredAuth(payload.token, payload.learner);
   }
@@ -163,6 +187,16 @@ export const App: React.FC = () => {
     openQuizSession(await createQuizSession(token, category));
   }
 
+  async function startReviewQuiz() {
+    if (!reviewPlan) return;
+    const dueKnowledgePointIds = reviewPlan.items
+      .filter((item) => item.dueAt <= Date.now())
+      .map((item) => item.knowledgePointId)
+      .slice(0, 50);
+    if (dueKnowledgePointIds.length === 0) return;
+    openQuizSession(await createQuizSession(token, 'comprehensive', dueKnowledgePointIds));
+  }
+
   function toggleOption(question: PublicSocialWorkQuestion, optionId: string) {
     if (submitted) return;
     if (question.questionType === 'multiple') {
@@ -196,8 +230,15 @@ export const App: React.FC = () => {
       setLastResult(result);
       setAnswers((items) => [...items, result]);
       setSubmitted(true);
-      setMistakes(await fetchMistakes(token));
-      const currentSession = await fetchCurrentQuizSession(token);
+      const [mistakeRows, bookmarkedRows, reviewRows, currentSession] = await Promise.all([
+        fetchMistakes(token),
+        fetchMistakes(token, 'bookmarked'),
+        fetchReviewPlan(token),
+        fetchCurrentQuizSession(token),
+      ]);
+      setMistakes(mistakeRows);
+      setBookmarkedMistakes(bookmarkedRows);
+      setReviewPlan(reviewRows);
       setServerSession(currentSession);
     } catch (err) {
       setError(err instanceof Error ? err.message : '保存失败');
@@ -213,12 +254,44 @@ export const App: React.FC = () => {
     setToken('');
     setProgress({});
     setMistakes([]);
+    setBookmarkedMistakes([]);
+    setKnowledgePoints([]);
+    setReviewPlan(null);
     setMode('home');
     if (!currentToken) return;
     try {
       await logoutLearner(currentToken);
     } catch {
       // 本地退出优先，服务端 401/网络失败不阻塞用户离开当前会话。
+    }
+  }
+
+  async function refreshMistakesAndReview() {
+    const [mistakeRows, bookmarkedRows, reviewRows] = await Promise.all([
+      fetchMistakes(token),
+      fetchMistakes(token, 'bookmarked'),
+      fetchReviewPlan(token),
+    ]);
+    setMistakes(mistakeRows);
+    setBookmarkedMistakes(bookmarkedRows);
+    setReviewPlan(reviewRows);
+  }
+
+  async function toggleMistakeBookmark(item: MistakeBookItem) {
+    try {
+      await updateMistakeState(token, item.knowledgePointId, { bookmarked: !item.bookmarked });
+      await refreshMistakesAndReview();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '更新错题状态失败');
+    }
+  }
+
+  async function markMistakeMastered(item: MistakeBookItem) {
+    try {
+      await updateMistakeState(token, item.knowledgePointId, { mastered: true });
+      await refreshMistakesAndReview();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '更新错题状态失败');
     }
   }
 
@@ -267,6 +340,7 @@ export const App: React.FC = () => {
       <QuizScreen
         session={session} currentIndex={currentIndex}
         selected={selected} submitted={submitted} lastResult={lastResult}
+        knowledgePoint={qKnowledgePoint(session[currentIndex], knowledgePointMap)}
         onSelect={toggleOption} onSubmit={submitAnswer} onNext={nextQuestion}
         onQuit={() => setMode('home')}
         submitting={submitting}
@@ -290,7 +364,11 @@ export const App: React.FC = () => {
     return (
       <MistakesScreen
         mistakes={mistakes}
+        bookmarkedMistakes={bookmarkedMistakes}
+        knowledgePoints={knowledgePointMap}
         onPractice={(wrongQs) => { void startQuiz(selectedCategory, wrongQs); }}
+        onToggleBookmark={(item) => { void toggleMistakeBookmark(item); }}
+        onMarkMastered={(item) => { void markMistakeMastered(item); }}
         onHome={() => setMode('home')}
       />
     );
@@ -300,6 +378,7 @@ export const App: React.FC = () => {
     <HomeScreen
       learner={learner} stats={stats} kpItems={kpItems}
       subjects={SUBJECT_CATEGORIES} questions={questions} mistakes={mistakes}
+      reviewPlan={reviewPlan}
       selectedCategory={selectedCategory} onSelectCategory={setSelectedCategory}
       resumableSession={serverSession ? {
         currentIndex: serverSession.currentIndex,
@@ -307,6 +386,7 @@ export const App: React.FC = () => {
         category: serverSession.category as SubjectCategory,
       } : null}
       onStart={() => { void startQuiz(); }}
+      onStartReview={() => { void startReviewQuiz(); }}
       onResume={() => { if (serverSession) openQuizSession(serverSession); }}
       onOpenMistakes={() => setMode('mistakes')}
       onLogout={handleLogout}
@@ -315,3 +395,10 @@ export const App: React.FC = () => {
     />
   );
 };
+
+function qKnowledgePoint(
+  question: PublicSocialWorkQuestion | undefined,
+  knowledgePoints: Record<string, KnowledgePoint>,
+): KnowledgePoint | undefined {
+  return question ? knowledgePoints[question.knowledgePointId] : undefined;
+}

@@ -100,6 +100,99 @@ describe('social work API', () => {
     expect(payload.data.mistakes[0].question.explanation).toBe(question.explanation);
   });
 
+  it('returns mistake history with wrong answers and correct answers', async () => {
+    const server = await startServer();
+    const token = await login(server);
+    const { loadQuestionBank } = await import('../src/server/question-bank');
+    const question = loadQuestionBank().find((item) => item.questionType === 'single' && item.options.length > 1)!;
+    const wrongOptions = question.options.filter((option) => option.id !== question.answer).slice(0, 2);
+
+    for (const [index, option] of wrongOptions.entries()) {
+      const answer = await server.request('/api/social-work/answers', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          questionId: question.id,
+          selectedAnswer: option.id,
+          answeredAt: 1_700_000_000_000 + index,
+        }),
+      });
+      expect(answer.status).toBe(200);
+    }
+
+    const response = await server.request('/api/social-work/mistakes', {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const payload = await response.json() as {
+      data: {
+        mistakes: Array<{
+          latestQuestionId: string;
+          history: Array<{ selectedAnswer: unknown; correctAnswer: unknown; answeredAt: number }>;
+        }>;
+      };
+    };
+
+    expect(response.status).toBe(200);
+    expect(payload.data.mistakes[0].latestQuestionId).toBe(question.id);
+    expect(payload.data.mistakes[0].history).toHaveLength(2);
+    expect(payload.data.mistakes[0].history[0]).toMatchObject({
+      selectedAnswer: wrongOptions[1].id,
+      correctAnswer: question.answer,
+      answeredAt: 1_700_000_000_001,
+    });
+  });
+
+  it('persists mistake bookmarks and hides manually mastered items from the default list', async () => {
+    const server = await startServer();
+    const token = await login(server);
+    const { loadQuestionBank } = await import('../src/server/question-bank');
+    const question = loadQuestionBank().find((item) => item.questionType === 'single' && item.options.length > 1)!;
+    const wrongAnswer = question.options.find((option) => option.id !== question.answer)!.id;
+
+    await server.request('/api/social-work/answers', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        questionId: question.id,
+        selectedAnswer: wrongAnswer,
+        answeredAt: 1_700_000_000_000,
+      }),
+    });
+
+    const bookmarked = await server.request(`/api/social-work/mistakes/${question.knowledgePointId}/state`, {
+      method: 'PATCH',
+      headers: { Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ bookmarked: true }),
+    });
+    expect(bookmarked.status).toBe(200);
+
+    const mastered = await server.request(`/api/social-work/mistakes/${question.knowledgePointId}/state`, {
+      method: 'PATCH',
+      headers: { Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ mastered: true, updatedAt: 1_700_000_000_100 }),
+    });
+    expect(mastered.status).toBe(200);
+
+    const defaults = await server.request('/api/social-work/mistakes', {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const defaultPayload = await defaults.json() as { data: { mistakes: unknown[] } };
+    expect(defaultPayload.data.mistakes).toHaveLength(0);
+
+    const filtered = await server.request('/api/social-work/mistakes?filter=bookmarked', {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const filteredPayload = await filtered.json() as {
+      data: { mistakes: Array<{ knowledgePointId: string; bookmarked: boolean; masteredAt?: number }> };
+    };
+    expect(filteredPayload.data.mistakes).toHaveLength(1);
+    expect(filteredPayload.data.mistakes[0]).toMatchObject({
+      knowledgePointId: question.knowledgePointId,
+      bookmarked: true,
+      masteredAt: 1_700_000_000_100,
+    });
+  });
+
   it('rate limits repeated failed login attempts by IP', async () => {
     const server = await startServer({ loginRateLimit: { maxAttempts: 2, windowMs: 60_000 } });
 
@@ -288,6 +381,174 @@ describe('social work API', () => {
     expect(response.status).toBe(503);
     expect(payload.error.message).toBe('知识库文件不存在');
   });
+
+  it('returns a due review plan and creates a review quiz session from due knowledge points', async () => {
+    const server = await startServer();
+    const token = await login(server);
+    const { loadQuestionBank } = await import('../src/server/question-bank');
+    const question = loadQuestionBank().find((item) => item.questionType === 'single' && item.options.length > 1)!;
+    const wrongAnswer = question.options.find((option) => option.id !== question.answer)!.id;
+
+    const answer = await server.request('/api/social-work/answers', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        questionId: question.id,
+        selectedAnswer: wrongAnswer,
+        answeredAt: Date.now(),
+      }),
+    });
+    expect(answer.status).toBe(200);
+
+    const review = await server.request('/api/social-work/review-plan/today', {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const reviewPayload = await review.json() as {
+      data: {
+        dueCount: number;
+        completedCount: number;
+        items: Array<{ knowledgePointId: string; title: string; dueAt: number }>;
+      };
+    };
+
+    expect(review.status).toBe(200);
+    expect(reviewPayload.data.dueCount).toBe(1);
+    expect(reviewPayload.data.completedCount).toBe(0);
+    expect(reviewPayload.data.items[0].knowledgePointId).toBe(question.knowledgePointId);
+    expect(reviewPayload.data.items[0].title).toBeTruthy();
+
+    const created = await server.request('/api/social-work/quiz-sessions', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ category: 'comprehensive', knowledgePointIds: [question.knowledgePointId] }),
+    });
+    const createdPayload = await created.json() as {
+      data: { session: { questions: Array<{ knowledgePointId: string; answer?: unknown }> } };
+    };
+
+    expect(created.status).toBe(200);
+    expect(createdPayload.data.session.questions).toHaveLength(1);
+    expect(createdPayload.data.session.questions[0].knowledgePointId).toBe(question.knowledgePointId);
+    expect(createdPayload.data.session.questions[0]).not.toHaveProperty('answer');
+  });
+
+  it('requires admin token to list users without exposing password hashes', async () => {
+    const server = await startServer({ adminToken: 'admin-secret' });
+    await login(server);
+
+    const forbidden = await server.request('/api/social-work/admin/users');
+    expect(forbidden.status).toBe(403);
+
+    const response = await server.request('/api/social-work/admin/users', {
+      headers: { 'X-Social-Work-Admin-Token': 'admin-secret' },
+    });
+    const payload = await response.json() as { data: { users: Array<Record<string, unknown>> } };
+
+    expect(response.status).toBe(200);
+    expect(payload.data.users).toHaveLength(1);
+    expect(payload.data.users[0].displayName).toBe('alice');
+    expect(payload.data.users[0]).not.toHaveProperty('studyCodeHash');
+  });
+
+  it('creates users, disables them, and rejects disabled logins and sessions', async () => {
+    const server = await startServer({ adminToken: 'admin-secret' });
+
+    const created = await server.request('/api/social-work/admin/users', {
+      method: 'POST',
+      headers: { 'X-Social-Work-Admin-Token': 'admin-secret' },
+      body: JSON.stringify({ displayName: 'bob', studyCode: 'bob-secret' }),
+    });
+    const createdPayload = await created.json() as { data: { user: { id: string; displayName: string } } };
+    expect(created.status).toBe(200);
+    expect(createdPayload.data.user.displayName).toBe('bob');
+
+    const loginResponse = await server.request('/api/social-work/login', {
+      method: 'POST',
+      body: JSON.stringify({ displayName: 'bob', studyCode: 'bob-secret' }),
+    });
+    const loginPayload = await loginResponse.json() as { data: { token: string } };
+    expect(loginResponse.status).toBe(200);
+
+    const disabled = await server.request(`/api/social-work/admin/users/${createdPayload.data.user.id}/disabled`, {
+      method: 'PATCH',
+      headers: { 'X-Social-Work-Admin-Token': 'admin-secret' },
+      body: JSON.stringify({ disabled: true, updatedAt: 1_700_000_000_000 }),
+    });
+    expect(disabled.status).toBe(200);
+
+    const oldSession = await server.request('/api/social-work/progress', {
+      headers: { Authorization: `Bearer ${loginPayload.data.token}` },
+    });
+    expect(oldSession.status).toBe(401);
+
+    const disabledLogin = await server.request('/api/social-work/login', {
+      method: 'POST',
+      body: JSON.stringify({ displayName: 'bob', studyCode: 'bob-secret' }),
+    });
+    expect(disabledLogin.status).toBe(403);
+  });
+
+  it('resets passwords, revokes old sessions, and returns user learning summaries', async () => {
+    const server = await startServer({ adminToken: 'admin-secret' });
+    const aliceToken = await login(server);
+    const users = await server.request('/api/social-work/admin/users', {
+      headers: { 'X-Social-Work-Admin-Token': 'admin-secret' },
+    });
+    const usersPayload = await users.json() as { data: { users: Array<{ id: string; displayName: string }> } };
+    const alice = usersPayload.data.users.find((item) => item.displayName === 'alice')!;
+
+    const { loadQuestionBank } = await import('../src/server/question-bank');
+    const question = loadQuestionBank().find((item) => item.questionType === 'single' && item.options.length > 1)!;
+    await server.request('/api/social-work/answers', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${aliceToken}` },
+      body: JSON.stringify({
+        questionId: question.id,
+        selectedAnswer: question.answer,
+        answeredAt: Date.now(),
+      }),
+    });
+
+    const reset = await server.request(`/api/social-work/admin/users/${alice.id}/reset-password`, {
+      method: 'POST',
+      headers: { 'X-Social-Work-Admin-Token': 'admin-secret' },
+      body: JSON.stringify({ studyCode: 'new-secret' }),
+    });
+    expect(reset.status).toBe(200);
+
+    const oldTokenResponse = await server.request('/api/social-work/progress', {
+      headers: { Authorization: `Bearer ${aliceToken}` },
+    });
+    expect(oldTokenResponse.status).toBe(401);
+
+    const oldPassword = await server.request('/api/social-work/login', {
+      method: 'POST',
+      body: JSON.stringify({ displayName: 'alice', studyCode: 'secret' }),
+    });
+    expect(oldPassword.status).toBe(401);
+
+    const newPassword = await server.request('/api/social-work/login', {
+      method: 'POST',
+      body: JSON.stringify({ displayName: 'alice', studyCode: 'new-secret' }),
+    });
+    expect(newPassword.status).toBe(200);
+
+    const summary = await server.request(`/api/social-work/admin/users/${alice.id}/summary`, {
+      headers: { 'X-Social-Work-Admin-Token': 'admin-secret' },
+    });
+    const summaryPayload = await summary.json() as {
+      data: { summary: Record<string, unknown> };
+    };
+
+    expect(summary.status).toBe(200);
+    expect(summaryPayload.data.summary).toMatchObject({
+      attempts: 1,
+      correct: 1,
+      mistakeKnowledgePoints: 0,
+    });
+    expect(summaryPayload.data.summary).not.toHaveProperty('token');
+    expect(summaryPayload.data.summary).not.toHaveProperty('answer');
+  });
 });
 
 describe('login rate limiter', () => {
@@ -313,6 +574,7 @@ async function startServer(options: {
   loginRateLimit?: { maxAttempts: number; windowMs: number };
   sessionTtlMs?: number;
   adminCleanupToken?: string;
+  adminToken?: string;
   dataDir?: string;
 } = {}): Promise<TestServer> {
   vi.resetModules();
@@ -328,6 +590,7 @@ async function startServer(options: {
     loginRateLimit: options.loginRateLimit,
     sessionTtlMs: options.sessionTtlMs,
     adminCleanupToken: options.adminCleanupToken,
+    adminToken: options.adminToken,
   });
   const server = await new Promise<Server>((resolve) => {
     const listener = app.listen(0, '127.0.0.1', () => resolve(listener));

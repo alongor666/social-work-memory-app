@@ -1,6 +1,12 @@
 export interface QuestionQualityInput {
   id: string;
+  questionType?: string;
+  question?: string;
   options?: Array<{ id: string; text: string }>;
+  answer?: string | string[];
+  explanation?: string;
+  practiceFocus?: string;
+  sourceAuthority?: string;
 }
 
 export interface KnowledgePointRefInput {
@@ -26,6 +32,36 @@ export interface RepeatedOptionTextOptions {
 export interface MissingKnowledgePointRefFinding {
   questionId: string;
   knowledgePointId: string;
+}
+
+export interface QuestionQualityFinding {
+  level: 'error' | 'warning';
+  ruleId: string;
+  questionId: string;
+  message: string;
+}
+
+export interface QuestionQualityResult {
+  errors: QuestionQualityFinding[];
+  warnings: QuestionQualityFinding[];
+}
+
+const PROHIBITED_NUMBERING = /(^|\n)\s*(?:\d+[.、]|[①②③④⑤⑥⑦⑧⑨⑩]|[一二三四五六七八九十]+[、.．、])/;
+const NON_SOCIAL_WORK_TERMS = ['股票投资', '投资直播', '电商运营', '编程刷题', '房产炒作', '营销裂变'];
+
+export function analyzeQuestionQuality(questions: QuestionQualityInput[]): QuestionQualityResult {
+  const errors: QuestionQualityFinding[] = [];
+  const warnings: QuestionQualityFinding[] = [];
+
+  for (const question of questions) {
+    errors.push(...findProhibitedNumbering(question));
+    errors.push(...findAnswerOptionMismatches(question));
+    errors.push(...findMultipleAnswerCountErrors(question));
+    warnings.push(...findLearningMetadataWarnings(question));
+    warnings.push(...findNonSocialWorkDistractorWarnings(question));
+  }
+
+  return { errors, warnings };
 }
 
 export function findRepeatedOptionTexts(
@@ -74,4 +110,75 @@ function normalizeOptionText(value: string): string {
   return value
     .replace(/[\s，。；：、,.!！?？（）()《》“”"'‘’]/g, '')
     .trim();
+}
+
+function findProhibitedNumbering(question: QuestionQualityInput): QuestionQualityFinding[] {
+  return [
+    ['question', question.question],
+    ['explanation', question.explanation],
+    ...(question.options ?? []).map((option) => [`option ${option.id}`, option.text] as const),
+  ]
+    .filter(([, value]) => Boolean(value && PROHIBITED_NUMBERING.test(value)))
+    .map(([field]) => ({
+      level: 'error' as const,
+      ruleId: 'no-prohibited-numbering',
+      questionId: question.id,
+      message: `字段 ${field} 含有违规编号，请改为自然语言表达。`,
+    }));
+}
+
+function findAnswerOptionMismatches(question: QuestionQualityInput): QuestionQualityFinding[] {
+  if (question.answer === undefined) return [];
+  const options = question.options ?? [];
+  const allowed = new Set(options.flatMap((option) => [String(option.id), String(option.text)]));
+  const answers = Array.isArray(question.answer) ? question.answer : [question.answer];
+  const missing = answers.filter((answer) => !allowed.has(String(answer)));
+  if (missing.length === 0) return [];
+  return [{
+    level: 'error',
+    ruleId: 'answer-must-match-option',
+    questionId: question.id,
+    message: `答案 ${missing.map(String).join('、')} 不存在于选项 id 或选项文本中。`,
+  }];
+}
+
+function findMultipleAnswerCountErrors(question: QuestionQualityInput): QuestionQualityFinding[] {
+  if (question.questionType !== 'multiple') return [];
+  const answers = Array.isArray(question.answer) ? question.answer : question.answer === undefined ? [] : [question.answer];
+  if (answers.length >= 2) return [];
+  return [{
+    level: 'error',
+    ruleId: 'multiple-answer-count',
+    questionId: question.id,
+    message: '多选题答案数量不能少于两个。',
+  }];
+}
+
+function findLearningMetadataWarnings(question: QuestionQualityInput): QuestionQualityFinding[] {
+  const missing = [
+    ['explanation', question.explanation],
+    ['practiceFocus', question.practiceFocus],
+    ['sourceAuthority', question.sourceAuthority],
+  ].filter(([, value]) => !value || !String(value).trim());
+  if (missing.length === 0) return [];
+  return [{
+    level: 'warning',
+    ruleId: 'required-learning-metadata',
+    questionId: question.id,
+    message: `缺少学习反馈元数据：${missing.map(([field]) => field).join('、')}。`,
+  }];
+}
+
+function findNonSocialWorkDistractorWarnings(question: QuestionQualityInput): QuestionQualityFinding[] {
+  const text = [question.question, question.explanation, ...(question.options ?? []).map((option) => option.text)]
+    .filter(Boolean)
+    .join('\n');
+  const matched = NON_SOCIAL_WORK_TERMS.filter((term) => text.includes(term));
+  if (matched.length === 0) return [];
+  return [{
+    level: 'warning',
+    ruleId: 'non-social-work-distractor',
+    questionId: question.id,
+    message: `疑似非社工干扰项：${matched.join('、')}。`,
+  }];
 }

@@ -41,3 +41,14 @@ PORT=3100 DATA_DIR=/var/lib/social-work-memory-app npm start
 
 真实登录用户通过 `SOCIAL_WORK_USERS_JSON` 注入，格式为登录名到 bcrypt hash 的 JSON 对象。
 
+## 运维脚本
+
+生产部署使用 `ops/` 下脚本和模板：
+
+- `ops/backup-data.sh`：备份 `question-bank.json`、`knowledge-base.json`、`study-store.json`。
+- `ops/deploy.sh`：安装依赖、质量检查、构建、备份数据、复制 release、切换 `current`、重启 PM2、验证 `/health`。
+- `ops/rollback.sh`：切回上一个 release、重启 PM2、验证 `/health`。
+- `ops/pm2.ecosystem.config.cjs`：PM2 进程模板。
+- `ops/nginx-social-work.conf`：`social-work.cretvalu.com` 根路径和 `chexian.cretvalu.com/social-work/` 兼容入口模板。
+
+部署包会排除 `.env`、`data/`、`.git`、`node_modules`。生产数据目录应固定为 `/var/lib/social-work-memory-app` 或通过 `DATA_DIR` 显式指定。

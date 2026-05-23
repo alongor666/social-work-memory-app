@@ -1,6 +1,6 @@
 import React, { useMemo } from 'react';
 import { QUESTION_COUNTS, SUBJECT_CATEGORIES, filterQuestionsByCategory, type PublicSocialWorkQuestion, type SubjectCategory } from '../../shared/quiz-engine';
-import type { MistakeBookItem, StudyLearner } from '../api';
+import type { MistakeBookItem, ReviewPlanPayload, StudyLearner } from '../api';
 import type { KpItem } from '../types';
 import { getGreeting, IconBookmark, IconChart, IconCheck2, IconDaisy, IconLogout, IconMoon, IconSun, IconButton, KpHeatmap, MasteryBars, RingMastery, SectionHead, TrendBars } from '../components/ui';
 
@@ -31,10 +31,12 @@ export const HomeScreen: React.FC<{
   subjects: typeof SUBJECT_CATEGORIES;
   questions: PublicSocialWorkQuestion[];
   mistakes: MistakeBookItem[];
+  reviewPlan: ReviewPlanPayload | null;
   selectedCategory: SubjectCategory;
   resumableSession: { currentIndex: number; total: number; category: SubjectCategory } | null;
   onSelectCategory: (c: SubjectCategory) => void;
   onStart: () => void;
+  onStartReview: () => void;
   onResume: () => void;
   onOpenMistakes: () => void;
   onLogout: () => void;
@@ -42,7 +44,7 @@ export const HomeScreen: React.FC<{
   theme: string;
 }> = ({
   learner, stats, kpItems, subjects, questions, mistakes,
-  selectedCategory, resumableSession, onSelectCategory, onStart, onResume, onOpenMistakes, onLogout, onToggleTheme, theme,
+  reviewPlan, selectedCategory, resumableSession, onSelectCategory, onStart, onStartReview, onResume, onOpenMistakes, onLogout, onToggleTheme, theme,
 }) => {
   const overallMastery = useMemo(() => {
     if (!kpItems.length) return 0;
@@ -69,6 +71,11 @@ export const HomeScreen: React.FC<{
       i === 6 ? total : Math.round(total * (i / 10)),
     );
   }, [mistakes]);
+
+  const dueReviewItems = useMemo(() =>
+    reviewPlan?.items.filter((item) => item.dueAt <= Date.now()) ?? [],
+    [reviewPlan],
+  );
 
   return (
     <div className="app app-fixed">
@@ -190,6 +197,38 @@ export const HomeScreen: React.FC<{
                     <p className="micro" style={{ marginTop: 4 }}>刷新后已保存本轮进度。</p>
                   </div>
                   <IconChart size={22} color="var(--cobalt)" />
+                </div>
+              </div>
+            </button>
+          </div>
+        )}
+
+        {reviewPlan && (
+          <div className="page-pad" style={{ paddingTop: 18 }}>
+            <button
+              onClick={onStartReview}
+              disabled={dueReviewItems.length === 0}
+              style={{ display: 'block', width: '100%', textAlign: 'left', padding: 0, opacity: dueReviewItems.length === 0 ? 0.72 : 1 }}
+            >
+              <div className="card" style={{ padding: 18 }}>
+                <div style={{ display: 'flex', alignItems: 'flex-start', gap: 14 }}>
+                  <div style={{
+                    width: 42, height: 42, borderRadius: 10, background: 'var(--sage-soft)',
+                    display: 'grid', placeItems: 'center', flexShrink: 0,
+                  }}>
+                    <IconCheck2 size={20} color="var(--sage)" />
+                  </div>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div className="eyebrow" style={{ color: 'var(--sage-deep)' }}>今日复习</div>
+                    <h3 className="h2-serif" style={{ marginTop: 4, fontSize: 18 }}>
+                      {reviewPlan.dueCount} 个知识点到期
+                    </h3>
+                    <p className="micro" style={{ marginTop: 4 }}>
+                      已完成 {reviewPlan.completedCount} 个
+                      {dueReviewItems[0] ? ` · 优先：${dueReviewItems[0].title}` : ' · 今天没有待复习项'}
+                    </p>
+                  </div>
+                  <IconChart size={22} color="var(--sage)" />
                 </div>
               </div>
             </button>

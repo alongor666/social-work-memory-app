@@ -1,4 +1,5 @@
 import type { PublicSocialWorkQuestion, SocialWorkQuestion } from '../shared/quiz-engine';
+import type { KnowledgePoint } from '../shared/knowledge-base';
 
 export interface KpItem {
   id: string;
@@ -15,3 +16,5 @@ export interface AnswerRecord {
   correctAnswer: SocialWorkQuestion['answer'];
   explanation: string;
 }
+
+export type KnowledgePointMap = Record<string, KnowledgePoint>;

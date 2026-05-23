@@ -1,5 +1,6 @@
 import type { ProgressMap, PublicSocialWorkQuestion, SocialWorkQuestion } from '../shared/quiz-engine';
 import type { KnowledgePoint } from '../shared/knowledge-base';
+import type { ReviewPlanItem } from '../shared/review-scheduler';
 
 const TOKEN_KEY = 'sw-study-token-v1';
 const LEARNER_KEY = 'sw-study-learner-v1';
@@ -18,6 +19,14 @@ export interface MistakeBookItem {
   streakCorrect: number;
   lastAnsweredAt: number;
   lastWrongAt: number;
+  bookmarked: boolean;
+  masteredAt?: number;
+  history: Array<{
+    questionId: string;
+    selectedAnswer: unknown;
+    correctAnswer: SocialWorkQuestion['answer'];
+    answeredAt: number;
+  }>;
   variants: number;
   question: PublicSocialWorkQuestion & { explanation?: string };
 }
@@ -56,6 +65,33 @@ export interface QuizSessionPayload {
   startedAt: number;
   completedAt?: number;
   questions: PublicSocialWorkQuestion[];
+}
+
+export interface ReviewPlanPayload {
+  dueCount: number;
+  completedCount: number;
+  items: Array<ReviewPlanItem & {
+    title: string;
+    subject?: string;
+    examCategory?: string;
+  }>;
+}
+
+export interface AdminUser {
+  id: string;
+  displayName: string;
+  createdAt: string;
+  updatedAt: string;
+  disabledAt?: string;
+}
+
+export interface AdminUserSummary {
+  learner: Pick<AdminUser, 'id' | 'displayName' | 'disabledAt'>;
+  attempts: number;
+  correct: number;
+  accuracy: number;
+  mistakeKnowledgePoints: number;
+  todayReviewDueCount: number;
 }
 
 export function loadStoredAuth(): { token: string; learner: StudyLearner } | null {
@@ -101,15 +137,31 @@ export async function fetchProgress(token: string): Promise<ProgressMap> {
   return payload.progress;
 }
 
-export async function fetchMistakes(token: string): Promise<MistakeBookItem[]> {
-  const payload = await request<{ mistakes: MistakeBookItem[] }>('/api/social-work/mistakes', {}, token);
+export async function fetchMistakes(token: string, filter?: 'bookmarked'): Promise<MistakeBookItem[]> {
+  const path = filter ? `/api/social-work/mistakes?filter=${filter}` : '/api/social-work/mistakes';
+  const payload = await request<{ mistakes: MistakeBookItem[] }>(path, {}, token);
   return payload.mistakes;
 }
 
-export async function createQuizSession(token: string, category: string): Promise<QuizSessionPayload> {
+export async function updateMistakeState(
+  token: string,
+  knowledgePointId: string,
+  body: { bookmarked?: boolean; mastered?: boolean; updatedAt?: number },
+): Promise<void> {
+  await request<{ state: unknown }>(`/api/social-work/mistakes/${encodeURIComponent(knowledgePointId)}/state`, {
+    method: 'PATCH',
+    body: JSON.stringify(body),
+  }, token);
+}
+
+export async function createQuizSession(
+  token: string,
+  category: string,
+  knowledgePointIds?: string[],
+): Promise<QuizSessionPayload> {
   const payload = await request<{ session: QuizSessionPayload }>('/api/social-work/quiz-sessions', {
     method: 'POST',
-    body: JSON.stringify({ category }),
+    body: JSON.stringify({ category, knowledgePointIds }),
   }, token);
   return payload.session;
 }
@@ -127,6 +179,66 @@ export async function fetchKnowledgePoints(token: string): Promise<KnowledgePoin
 export async function fetchKnowledgePoint(token: string, id: string): Promise<KnowledgePoint> {
   const payload = await request<{ knowledgePoint: KnowledgePoint }>(`/api/social-work/knowledge-points/${encodeURIComponent(id)}`, {}, token);
   return payload.knowledgePoint;
+}
+
+export async function fetchReviewPlan(token: string): Promise<ReviewPlanPayload> {
+  return request<ReviewPlanPayload>('/api/social-work/review-plan/today', {}, token);
+}
+
+export async function fetchAdminUsers(adminToken: string): Promise<AdminUser[]> {
+  const payload = await request<{ users: AdminUser[] }>('/api/social-work/admin/users', {
+    headers: adminHeaders(adminToken),
+  });
+  return payload.users;
+}
+
+export async function createAdminUser(
+  adminToken: string,
+  body: { displayName: string; studyCode: string },
+): Promise<AdminUser> {
+  const payload = await request<{ user: AdminUser }>('/api/social-work/admin/users', {
+    method: 'POST',
+    headers: adminHeaders(adminToken),
+    body: JSON.stringify(body),
+  });
+  return payload.user;
+}
+
+export async function setAdminUserDisabled(
+  adminToken: string,
+  learnerId: string,
+  disabled: boolean,
+): Promise<AdminUser> {
+  const payload = await request<{ user: AdminUser }>(`/api/social-work/admin/users/${encodeURIComponent(learnerId)}/disabled`, {
+    method: 'PATCH',
+    headers: adminHeaders(adminToken),
+    body: JSON.stringify({ disabled }),
+  });
+  return payload.user;
+}
+
+export async function resetAdminUserPassword(
+  adminToken: string,
+  learnerId: string,
+  studyCode: string,
+): Promise<AdminUser> {
+  const payload = await request<{ user: AdminUser }>(`/api/social-work/admin/users/${encodeURIComponent(learnerId)}/reset-password`, {
+    method: 'POST',
+    headers: adminHeaders(adminToken),
+    body: JSON.stringify({ studyCode }),
+  });
+  return payload.user;
+}
+
+export async function fetchAdminUserSummary(adminToken: string, learnerId: string): Promise<AdminUserSummary> {
+  const payload = await request<{ summary: AdminUserSummary }>(`/api/social-work/admin/users/${encodeURIComponent(learnerId)}/summary`, {
+    headers: adminHeaders(adminToken),
+  });
+  return payload.summary;
+}
+
+function adminHeaders(adminToken: string): Record<string, string> {
+  return { 'X-Social-Work-Admin-Token': adminToken };
 }
 
 export async function recordAnswer(
