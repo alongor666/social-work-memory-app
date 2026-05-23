@@ -114,9 +114,11 @@ async function request<T>(path: string, options: RequestInit = {}, token?: strin
     },
   });
   const payload = await response.json() as ApiEnvelope<T>;
-  if (response.status === 401) {
+  if (response.status === 401 && token) {
     clearStoredAuth();
-    window.dispatchEvent(new CustomEvent('sw-auth-expired'));
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('sw-auth-expired'));
+    }
     throw new ApiError(payload.error?.message ?? '学习会话已失效，请重新登录', 401);
   }
   if (!response.ok || !payload.success || !payload.data) {
