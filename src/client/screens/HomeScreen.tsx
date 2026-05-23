@@ -32,15 +32,17 @@ export const HomeScreen: React.FC<{
   questions: PublicSocialWorkQuestion[];
   mistakes: MistakeBookItem[];
   selectedCategory: SubjectCategory;
+  resumableSession: { currentIndex: number; total: number; category: SubjectCategory } | null;
   onSelectCategory: (c: SubjectCategory) => void;
   onStart: () => void;
+  onResume: () => void;
   onOpenMistakes: () => void;
   onLogout: () => void;
   onToggleTheme: () => void;
   theme: string;
 }> = ({
   learner, stats, kpItems, subjects, questions, mistakes,
-  selectedCategory, onSelectCategory, onStart, onOpenMistakes, onLogout, onToggleTheme, theme,
+  selectedCategory, resumableSession, onSelectCategory, onStart, onResume, onOpenMistakes, onLogout, onToggleTheme, theme,
 }) => {
   const overallMastery = useMemo(() => {
     if (!kpItems.length) return 0;
@@ -175,6 +177,25 @@ export const HomeScreen: React.FC<{
         )}
 
         {/* Mistakes hook */}
+        {resumableSession && (
+          <div className="page-pad" style={{ paddingTop: 18 }}>
+            <button onClick={onResume} style={{ display: 'block', width: '100%', textAlign: 'left', padding: 0 }}>
+              <div className="card" style={{ padding: 18 }}>
+                <div className="row-between" style={{ alignItems: 'center', gap: 14 }}>
+                  <div>
+                    <div className="eyebrow" style={{ color: 'var(--cobalt)' }}>未完成练习</div>
+                    <h3 className="h2-serif" style={{ marginTop: 4, fontSize: 18 }}>
+                      继续第 {resumableSession.currentIndex + 1} / {resumableSession.total} 题
+                    </h3>
+                    <p className="micro" style={{ marginTop: 4 }}>刷新后已保存本轮进度。</p>
+                  </div>
+                  <IconChart size={22} color="var(--cobalt)" />
+                </div>
+              </div>
+            </button>
+          </div>
+        )}
+
         <div className="page-pad" style={{ paddingTop: 18 }}>
           <button onClick={onOpenMistakes} style={{ display: 'block', width: '100%', textAlign: 'left', padding: 0 }}>
             <div className="card" style={{ padding: 18 }}>

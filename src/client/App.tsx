@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { SUBJECT_CATEGORIES, createSession, type ProgressMap, type PublicSocialWorkQuestion, type SubjectCategory } from '../shared/quiz-engine';
-import { clearStoredAuth, fetchMistakes, fetchProgress, fetchQuestions, loadStoredAuth, loginLearner, logoutLearner, recordAnswer, saveStoredAuth, type MistakeBookItem, type StudyLearner } from './api';
+import { SUBJECT_CATEGORIES, type ProgressMap, type PublicSocialWorkQuestion, type SubjectCategory } from '../shared/quiz-engine';
+import { clearStoredAuth, createQuizSession, fetchCurrentQuizSession, fetchMistakes, fetchProgress, fetchQuestions, loadStoredAuth, loginLearner, logoutLearner, recordAnswer, saveStoredAuth, type MistakeBookItem, type QuizSessionPayload, type StudyLearner } from './api';
 import { IconDaisy } from './components/ui';
 import { HomeScreen } from './screens/HomeScreen';
 import { LoginScreen } from './screens/LoginScreen';
@@ -19,6 +19,7 @@ export const App: React.FC = () => {
   const [token,     setToken]     = useState('');
   const [mode,      setMode]      = useState<Mode>('home');
   const [session,   setSession]   = useState<PublicSocialWorkQuestion[]>([]);
+  const [serverSession, setServerSession] = useState<QuizSessionPayload | null>(null);
   const [answers,   setAnswers]   = useState<AnswerRecord[]>([]);
   const [currentIndex, setCurrentIndex] = useState(0);
   const [selected,  setSelected]  = useState<unknown>(null);
@@ -59,10 +60,11 @@ export const App: React.FC = () => {
       try {
         const stored = loadStoredAuth();
         if (stored) {
-          const [questionRows, progressRows, mistakeRows] = await Promise.all([
+          const [questionRows, progressRows, mistakeRows, currentSession] = await Promise.all([
             fetchQuestions(stored.token),
             fetchProgress(stored.token),
             fetchMistakes(stored.token),
+            fetchCurrentQuizSession(stored.token),
           ]);
           if (!active) return;
           setQuestions(questionRows);
@@ -70,6 +72,7 @@ export const App: React.FC = () => {
           setToken(stored.token);
           setProgress(progressRows);
           setMistakes(mistakeRows);
+          setServerSession(currentSession);
         }
       } catch (err) {
         clearStoredAuth();
@@ -118,26 +121,46 @@ export const App: React.FC = () => {
       fetchQuestions(payload.token),
       fetchMistakes(payload.token),
     ]);
+    const currentSession = await fetchCurrentQuizSession(payload.token);
     setQuestions(questionRows);
     setLearner(payload.learner);
     setToken(payload.token);
     setProgress(payload.progress);
     setMistakes(mistakeRows);
+    setServerSession(currentSession);
     saveStoredAuth(payload.token, payload.learner);
   }
 
-  function startQuiz(category = selectedCategory, next?: PublicSocialWorkQuestion[]) {
-    const sess = next ?? createSession(questions, progress, Math.random, category);
-    setSession(sess);
+  function openQuizSession(nextSession: QuizSessionPayload) {
+    setServerSession(nextSession);
+    setSession(nextSession.questions);
     setAnswers([]);
-    setCurrentIndex(0);
+    setCurrentIndex(nextSession.currentIndex);
     setSelected(null);
     setSubmitted(false);
     setLastResult(null);
-    setActiveCategory(category);
+    setActiveCategory(nextSession.category as SubjectCategory);
     setQuizStartedAt(Date.now());
     setQuizElapsed(0);
     setMode('quiz');
+  }
+
+  async function startQuiz(category = selectedCategory, next?: PublicSocialWorkQuestion[]) {
+    if (next) {
+      setServerSession(null);
+      setSession(next);
+      setAnswers([]);
+      setCurrentIndex(0);
+      setSelected(null);
+      setSubmitted(false);
+      setLastResult(null);
+      setActiveCategory(category);
+      setQuizStartedAt(Date.now());
+      setQuizElapsed(0);
+      setMode('quiz');
+      return;
+    }
+    openQuizSession(await createQuizSession(token, category));
   }
 
   function toggleOption(question: PublicSocialWorkQuestion, optionId: string) {
@@ -174,6 +197,8 @@ export const App: React.FC = () => {
       setAnswers((items) => [...items, result]);
       setSubmitted(true);
       setMistakes(await fetchMistakes(token));
+      const currentSession = await fetchCurrentQuizSession(token);
+      setServerSession(currentSession);
     } catch (err) {
       setError(err instanceof Error ? err.message : '保存失败');
     } finally {
@@ -201,6 +226,7 @@ export const App: React.FC = () => {
     if (currentIndex >= session.length - 1) {
       setQuizElapsed(Date.now() - quizStartedAt);
       setMode('result');
+      setServerSession(null);
       return;
     }
     setCurrentIndex((v) => v + 1);
@@ -253,8 +279,8 @@ export const App: React.FC = () => {
       <ResultScreen
         answers={answers} category={activeCategory}
         elapsedMs={quizElapsed || (Date.now() - quizStartedAt)}
-        onRestart={() => startQuiz()}
-        onRetryWrong={(wrongQs) => startQuiz(activeCategory, wrongQs)}
+        onRestart={() => { void startQuiz(); }}
+        onRetryWrong={(wrongQs) => { void startQuiz(activeCategory, wrongQs); }}
         onHome={() => setMode('home')}
       />
     );
@@ -264,7 +290,7 @@ export const App: React.FC = () => {
     return (
       <MistakesScreen
         mistakes={mistakes}
-        onPractice={(wrongQs) => startQuiz(selectedCategory, wrongQs)}
+        onPractice={(wrongQs) => { void startQuiz(selectedCategory, wrongQs); }}
         onHome={() => setMode('home')}
       />
     );
@@ -275,7 +301,14 @@ export const App: React.FC = () => {
       learner={learner} stats={stats} kpItems={kpItems}
       subjects={SUBJECT_CATEGORIES} questions={questions} mistakes={mistakes}
       selectedCategory={selectedCategory} onSelectCategory={setSelectedCategory}
-      onStart={() => startQuiz()} onOpenMistakes={() => setMode('mistakes')}
+      resumableSession={serverSession ? {
+        currentIndex: serverSession.currentIndex,
+        total: serverSession.questions.length,
+        category: serverSession.category as SubjectCategory,
+      } : null}
+      onStart={() => { void startQuiz(); }}
+      onResume={() => { if (serverSession) openQuizSession(serverSession); }}
+      onOpenMistakes={() => setMode('mistakes')}
       onLogout={handleLogout}
       onToggleTheme={() => setTheme((t) => t === 'light' ? 'dark' : 'light')}
       theme={theme}

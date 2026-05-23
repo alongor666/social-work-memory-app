@@ -2,9 +2,11 @@ import path from 'node:path';
 import cors from 'cors';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { z } from 'zod';
-import { gradeAnswer } from '../shared/quiz-engine.js';
+import { createSession as createQuestionSession, gradeAnswer } from '../shared/quiz-engine.js';
+import type { PublicSocialWorkQuestion } from '../shared/quiz-engine.js';
 import { isAllowedDisplayName, verifyAllowedUser } from './auth.js';
 import { asyncHandler, AppError, errorHandler } from './errors.js';
+import { findKnowledgePointById, KnowledgeBaseMissingError, loadKnowledgeBase } from './knowledge-base.js';
 import { getClientDistDir, getStudyStorePath } from './paths.js';
 import { findQuestionById, loadPublicQuestionBank, loadQuestionBank, toPublicQuestion } from './question-bank.js';
 import { StudyStore } from './study-store.js';
@@ -24,6 +26,9 @@ const answerSchema = z.object({
   questionId: z.string().min(1),
   selectedAnswer: z.unknown(),
   answeredAt: z.number().int().positive().optional(),
+});
+const quizSessionSchema = z.object({
+  category: z.enum(['law', 'practice', 'comprehensive']).default('comprehensive'),
 });
 
 interface StudyRequest extends Request {
@@ -95,8 +100,58 @@ export function createSocialWorkApp(options: CreateAppOptions = {}): express.Exp
     res.json({ success: true, data: { removed: store.cleanupExpiredSessions() } });
   });
 
+  app.post('/api/social-work/quiz-sessions', requireStudySession, asyncHandler(async (req: StudyRequest, res) => {
+    const parsed = quizSessionSchema.safeParse(req.body ?? {});
+    if (!parsed.success) throw new AppError(400, parsed.error.issues[0].message);
+
+    const questions = createQuestionSession(
+      loadPublicQuestionBank(),
+      store.getProgress(req.learner!.id),
+      Math.random,
+      parsed.data.category,
+    );
+    const session = store.createQuizSession({
+      learnerId: req.learner!.id,
+      category: parsed.data.category,
+      questionIds: questions.map((question) => question.id),
+    });
+    res.json({ success: true, data: { session: toQuizSessionPayload(session, questions) } });
+  }));
+
+  app.get('/api/social-work/quiz-sessions/current', requireStudySession, (req: StudyRequest, res) => {
+    const session = store.getCurrentQuizSession(req.learner!.id);
+    res.json({
+      success: true,
+      data: {
+        session: session ? toQuizSessionPayload(session, getPublicQuestionsById(session.questionIds)) : null,
+      },
+    });
+  });
+
   app.get('/api/social-work/questions', requireStudySession, (_req, res) => {
     res.json({ success: true, data: { questions: loadPublicQuestionBank() } });
+  });
+
+  app.get('/api/social-work/knowledge-points', requireStudySession, (_req, res, next) => {
+    try {
+      res.json({ success: true, data: { knowledgePoints: loadKnowledgeBase() } });
+    } catch (error) {
+      next(toKnowledgeBaseError(error));
+    }
+  });
+
+  app.get('/api/social-work/knowledge-points/:id', requireStudySession, (req, res, next) => {
+    try {
+      const knowledgePointId = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+      const knowledgePoint = findKnowledgePointById(knowledgePointId);
+      if (!knowledgePoint) {
+        next(new AppError(404, '知识点不存在'));
+        return;
+      }
+      res.json({ success: true, data: { knowledgePoint } });
+    } catch (error) {
+      next(toKnowledgeBaseError(error));
+    }
   });
 
   app.get('/api/social-work/progress', requireStudySession, (req: StudyRequest, res) => {
@@ -147,6 +202,7 @@ export function createSocialWorkApp(options: CreateAppOptions = {}): express.Exp
       isCorrect,
       answeredAt,
     });
+    store.advanceCurrentQuizSession(req.learner!.id, question.id, answeredAt);
 
     res.json({
       success: true,
@@ -190,6 +246,43 @@ export function createSocialWorkApp(options: CreateAppOptions = {}): express.Exp
   }
 
   return app;
+}
+
+function toKnowledgeBaseError(error: unknown): unknown {
+  return error instanceof KnowledgeBaseMissingError
+    ? new AppError(503, error.message)
+    : error;
+}
+
+function toQuizSessionPayload(
+  session: {
+    id: string;
+    category: string;
+    currentIndex: number;
+    questionIds: string[];
+    answerIds: string[];
+    startedAt: number;
+    completedAt?: number;
+  },
+  questions: PublicSocialWorkQuestion[],
+) {
+  return {
+    id: session.id,
+    category: session.category,
+    currentIndex: session.currentIndex,
+    questionIds: session.questionIds,
+    answerIds: session.answerIds,
+    startedAt: session.startedAt,
+    completedAt: session.completedAt,
+    questions,
+  };
+}
+
+function getPublicQuestionsById(questionIds: string[]): PublicSocialWorkQuestion[] {
+  const questionById = new Map(loadPublicQuestionBank().map((question) => [question.id, question]));
+  return questionIds
+    .map((questionId) => questionById.get(questionId))
+    .filter((question): question is PublicSocialWorkQuestion => Boolean(question));
 }
 
 function toMistakeQuestion(question: ReturnType<typeof findQuestionById>) {

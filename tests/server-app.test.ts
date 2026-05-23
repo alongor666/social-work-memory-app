@@ -18,6 +18,7 @@ afterEach(async () => {
   await Promise.all(servers.splice(0).map((server) => server.close()));
   vi.resetModules();
   delete process.env.SOCIAL_WORK_USERS_JSON;
+  delete process.env.DATA_DIR;
 });
 
 describe('social work API', () => {
@@ -162,6 +163,131 @@ describe('social work API', () => {
     expect(cleanup.status).toBe(200);
     expect(payload.data.removed).toBe(1);
   });
+
+  it('creates and restores a server-side quiz session without answer fields', async () => {
+    const server = await startServer();
+    const token = await login(server);
+
+    const created = await server.request('/api/social-work/quiz-sessions', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ category: 'comprehensive' }),
+    });
+    const createdPayload = await created.json() as {
+      data: {
+        session: {
+          id: string;
+          category: string;
+          currentIndex: number;
+          questions: Array<Record<string, unknown>>;
+        };
+      };
+    };
+
+    expect(created.status).toBe(200);
+    expect(createdPayload.data.session.currentIndex).toBe(0);
+    expect(createdPayload.data.session.questions).toHaveLength(50);
+    expect(createdPayload.data.session.questions[0]).not.toHaveProperty('answer');
+    expect(createdPayload.data.session.questions[0]).not.toHaveProperty('explanation');
+
+    const current = await server.request('/api/social-work/quiz-sessions/current', {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const currentPayload = await current.json() as typeof createdPayload;
+    expect(current.status).toBe(200);
+    expect(currentPayload.data.session.id).toBe(createdPayload.data.session.id);
+  });
+
+  it('advances the current quiz session from answer submission and clears it after completion', async () => {
+    const server = await startServer();
+    const token = await login(server);
+    const { loadQuestionBank } = await import('../src/server/question-bank');
+    const questionById = new Map(loadQuestionBank().map((question) => [question.id, question]));
+
+    const created = await server.request('/api/social-work/quiz-sessions', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ category: 'comprehensive' }),
+    });
+    const createdPayload = await created.json() as {
+      data: {
+        session: {
+          questions: Array<{ id: string }>;
+        };
+      };
+    };
+    const questions = createdPayload.data.session.questions;
+
+    for (const [index, publicQuestion] of questions.entries()) {
+      const fullQuestion = questionById.get(publicQuestion.id);
+      expect(fullQuestion).toBeDefined();
+      const answer = await server.request('/api/social-work/answers', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          questionId: publicQuestion.id,
+          selectedAnswer: fullQuestion!.answer,
+          answeredAt: 1_700_000_000_000 + index,
+        }),
+      });
+      expect(answer.status).toBe(200);
+
+      if (index === 0) {
+        const current = await server.request('/api/social-work/quiz-sessions/current', {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        const currentPayload = await current.json() as { data: { session: { currentIndex: number } } };
+        expect(currentPayload.data.session.currentIndex).toBe(1);
+      }
+    }
+
+    const current = await server.request('/api/social-work/quiz-sessions/current', {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const currentPayload = await current.json() as { data: { session: null } };
+    expect(current.status).toBe(200);
+    expect(currentPayload.data.session).toBeNull();
+  });
+
+  it('returns knowledge point list and detail without answer data', async () => {
+    const server = await startServer();
+    const token = await login(server);
+
+    const list = await server.request('/api/social-work/knowledge-points', {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const listPayload = await list.json() as {
+      data: {
+        knowledgePoints: Array<{ id: string; core: string }>;
+      };
+    };
+
+    expect(list.status).toBe(200);
+    expect(listPayload.data.knowledgePoints.length).toBeGreaterThan(0);
+
+    const id = listPayload.data.knowledgePoints[0].id;
+    const detail = await server.request(`/api/social-work/knowledge-points/${id}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const detailPayload = await detail.json() as { data: { knowledgePoint: { id: string; core: string } } };
+
+    expect(detail.status).toBe(200);
+    expect(detailPayload.data.knowledgePoint.id).toBe(id);
+    expect(detailPayload.data.knowledgePoint.core).toBeTruthy();
+  });
+
+  it('returns 503 when the knowledge base file is missing', async () => {
+    const server = await startServer({ dataDir: join(tmpdir(), 'missing-social-work-data') });
+    const token = await login(server);
+
+    const response = await server.request('/api/social-work/knowledge-points', {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const payload = await response.json() as { error: { message: string } };
+
+    expect(response.status).toBe(503);
+    expect(payload.error.message).toBe('知识库文件不存在');
+  });
 });
 
 describe('login rate limiter', () => {
@@ -187,11 +313,14 @@ async function startServer(options: {
   loginRateLimit?: { maxAttempts: number; windowMs: number };
   sessionTtlMs?: number;
   adminCleanupToken?: string;
+  dataDir?: string;
 } = {}): Promise<TestServer> {
   vi.resetModules();
   process.env.SOCIAL_WORK_USERS_JSON = JSON.stringify({
     alice: bcrypt.hashSync('secret', 4),
   });
+  if (options.dataDir) process.env.DATA_DIR = options.dataDir;
+  else delete process.env.DATA_DIR;
   const storePath = join(mkdtempSync(join(tmpdir(), 'social-work-test-')), 'store.json');
   const { createSocialWorkApp } = await import('../src/server/create-app');
   const app = createSocialWorkApp({

@@ -1,4 +1,5 @@
 import type { ProgressMap, PublicSocialWorkQuestion, SocialWorkQuestion } from '../shared/quiz-engine';
+import type { KnowledgePoint } from '../shared/knowledge-base';
 
 const TOKEN_KEY = 'sw-study-token-v1';
 const LEARNER_KEY = 'sw-study-learner-v1';
@@ -44,6 +45,17 @@ export interface AnswerFeedback {
   correctAnswer: SocialWorkQuestion['answer'];
   explanation: string;
   progress: ProgressMap;
+}
+
+export interface QuizSessionPayload {
+  id: string;
+  category: string;
+  currentIndex: number;
+  questionIds: string[];
+  answerIds: string[];
+  startedAt: number;
+  completedAt?: number;
+  questions: PublicSocialWorkQuestion[];
 }
 
 export function loadStoredAuth(): { token: string; learner: StudyLearner } | null {
@@ -92,6 +104,29 @@ export async function fetchProgress(token: string): Promise<ProgressMap> {
 export async function fetchMistakes(token: string): Promise<MistakeBookItem[]> {
   const payload = await request<{ mistakes: MistakeBookItem[] }>('/api/social-work/mistakes', {}, token);
   return payload.mistakes;
+}
+
+export async function createQuizSession(token: string, category: string): Promise<QuizSessionPayload> {
+  const payload = await request<{ session: QuizSessionPayload }>('/api/social-work/quiz-sessions', {
+    method: 'POST',
+    body: JSON.stringify({ category }),
+  }, token);
+  return payload.session;
+}
+
+export async function fetchCurrentQuizSession(token: string): Promise<QuizSessionPayload | null> {
+  const payload = await request<{ session: QuizSessionPayload | null }>('/api/social-work/quiz-sessions/current', {}, token);
+  return payload.session;
+}
+
+export async function fetchKnowledgePoints(token: string): Promise<KnowledgePoint[]> {
+  const payload = await request<{ knowledgePoints: KnowledgePoint[] }>('/api/social-work/knowledge-points', {}, token);
+  return payload.knowledgePoints;
+}
+
+export async function fetchKnowledgePoint(token: string, id: string): Promise<KnowledgePoint> {
+  const payload = await request<{ knowledgePoint: KnowledgePoint }>(`/api/social-work/knowledge-points/${encodeURIComponent(id)}`, {}, token);
+  return payload.knowledgePoint;
 }
 
 export async function recordAnswer(

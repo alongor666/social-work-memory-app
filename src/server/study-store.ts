@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import bcrypt from 'bcrypt';
-import type { ProgressRow } from '../shared/quiz-engine.js';
+import type { ProgressRow, SubjectCategory } from '../shared/quiz-engine.js';
 
 const STORE_WARN_THRESHOLD_BYTES = 10 * 1024 * 1024;
 const DEFAULT_SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
@@ -34,6 +34,17 @@ export interface MistakeBookItem {
   lastWrongAt: number;
 }
 
+export interface StoredQuizSession {
+  id: string;
+  learnerId: string;
+  category: SubjectCategory;
+  questionIds: string[];
+  currentIndex: number;
+  answerIds: string[];
+  startedAt: number;
+  completedAt?: number;
+}
+
 interface StoredLearner extends StudyLearner {
   studyCodeHash: string;
   createdAt: string;
@@ -52,6 +63,7 @@ interface StoredSession {
 interface StoreData {
   learners: StoredLearner[];
   sessions: StoredSession[];
+  quizSessions: StoredQuizSession[];
   answerHistory: AnswerInput[];
   progress: Record<string, Record<string, ProgressRow>>;
 }
@@ -142,6 +154,51 @@ export class StudyStore {
     return removed;
   }
 
+  createQuizSession(input: {
+    learnerId: string;
+    category: SubjectCategory;
+    questionIds: string[];
+    startedAt?: number;
+  }): StoredQuizSession {
+    this.ensureLearner(input.learnerId);
+    const session: StoredQuizSession = {
+      id: crypto.randomUUID(),
+      learnerId: input.learnerId,
+      category: input.category,
+      questionIds: [...input.questionIds],
+      currentIndex: 0,
+      answerIds: [],
+      startedAt: input.startedAt ?? Date.now(),
+    };
+    this.data.quizSessions.push(session);
+    this.flush();
+    return cloneJson(session);
+  }
+
+  getCurrentQuizSession(learnerId: string): StoredQuizSession | null {
+    this.ensureLearner(learnerId);
+    const session = [...this.data.quizSessions]
+      .filter((item) => item.learnerId === learnerId && !item.completedAt)
+      .sort((a, b) => b.startedAt - a.startedAt)[0];
+    return session ? cloneJson(session) : null;
+  }
+
+  advanceCurrentQuizSession(learnerId: string, questionId: string, answeredAt = Date.now()): StoredQuizSession | null {
+    this.ensureLearner(learnerId);
+    const session = this.data.quizSessions
+      .filter((item) => item.learnerId === learnerId && !item.completedAt)
+      .sort((a, b) => b.startedAt - a.startedAt)[0];
+    if (!session || session.questionIds[session.currentIndex] !== questionId) return session ? cloneJson(session) : null;
+
+    session.answerIds.push(questionId);
+    session.currentIndex += 1;
+    if (session.currentIndex >= session.questionIds.length) {
+      session.completedAt = answeredAt;
+    }
+    this.flush();
+    return cloneJson(session);
+  }
+
   recordAnswer(input: AnswerInput): void {
     this.ensureLearner(input.learnerId);
     this.data.answerHistory.push({
@@ -218,7 +275,7 @@ export class StudyStore {
     try {
       return normalizeStoreData(JSON.parse(readFileSync(this.storePath, 'utf8')) as Partial<StoreData>);
     } catch {
-      return { learners: [], sessions: [], answerHistory: [], progress: {} };
+      return { learners: [], sessions: [], quizSessions: [], answerHistory: [], progress: {} };
     }
   }
 
@@ -268,6 +325,7 @@ function normalizeStoreData(data: Partial<StoreData>): StoreData {
       ...session,
       expiresAt: session.expiresAt ?? isoFromMs(new Date(session.createdAt).getTime() + DEFAULT_SESSION_TTL_MS),
     })),
+    quizSessions: data.quizSessions ?? [],
     answerHistory: data.answerHistory ?? [],
     progress: data.progress ?? {},
   };

@@ -3,6 +3,15 @@ export interface QuestionQualityInput {
   options?: Array<{ id: string; text: string }>;
 }
 
+export interface KnowledgePointRefInput {
+  id: string;
+  knowledgePointId?: string;
+}
+
+export interface KnowledgePointIdInput {
+  id: string;
+}
+
 export interface RepeatedOptionTextFinding {
   text: string;
   count: number;
@@ -12,6 +21,11 @@ export interface RepeatedOptionTextFinding {
 export interface RepeatedOptionTextOptions {
   maxRepeats?: number;
   minTextLength?: number;
+}
+
+export interface MissingKnowledgePointRefFinding {
+  questionId: string;
+  knowledgePointId: string;
 }
 
 export function findRepeatedOptionTexts(
@@ -41,6 +55,19 @@ export function findRepeatedOptionTexts(
     }))
     .filter((row) => row.count > maxRepeats)
     .sort((a, b) => b.count - a.count || a.text.localeCompare(b.text, 'zh-Hans-CN'));
+}
+
+export function findMissingKnowledgePointRefs(
+  questions: KnowledgePointRefInput[],
+  knowledgePoints: KnowledgePointIdInput[],
+): MissingKnowledgePointRefFinding[] {
+  const knownIds = new Set(knowledgePoints.map((item) => item.id));
+  return questions
+    .filter((question) => question.knowledgePointId && !knownIds.has(question.knowledgePointId))
+    .map((question) => ({
+      questionId: question.id,
+      knowledgePointId: question.knowledgePointId!,
+    }));
 }
 
 function normalizeOptionText(value: string): string {

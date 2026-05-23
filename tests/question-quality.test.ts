@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { findRepeatedOptionTexts, type QuestionQualityInput } from '../src/shared/question-quality';
+import {
+  findMissingKnowledgePointRefs,
+  findRepeatedOptionTexts,
+  type KnowledgePointRefInput,
+  type QuestionQualityInput,
+} from '../src/shared/question-quality';
 
 const makeQuestion = (id: string, optionText: string): QuestionQualityInput => ({
   id,
@@ -35,5 +40,20 @@ describe('question quality', () => {
     ];
 
     expect(findRepeatedOptionTexts(bank, { maxRepeats: 2, minTextLength: 6 })).toEqual([]);
+  });
+
+  it('flags questions that reference missing knowledge points', () => {
+    const questions: KnowledgePointRefInput[] = [
+      { id: 'q1', knowledgePointId: 'kp-known' },
+      { id: 'q2', knowledgePointId: 'kp-missing' },
+    ];
+    const knowledgePoints = [{ id: 'kp-known' }];
+
+    expect(findMissingKnowledgePointRefs(questions, knowledgePoints)).toEqual([
+      {
+        questionId: 'q2',
+        knowledgePointId: 'kp-missing',
+      },
+    ]);
   });
 });
