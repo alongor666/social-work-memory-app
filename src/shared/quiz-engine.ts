@@ -9,7 +9,7 @@ export type SubjectCategory = 'law' | 'practice' | 'comprehensive';
 export const SUBJECT_CATEGORIES: Array<{ id: SubjectCategory; label: string; subject?: string }> = [
   { id: 'law', label: '法律法规', subject: '社会工作法规与政策' },
   { id: 'practice', label: '实务', subject: '社会工作实务' },
-  { id: 'comprehensive', label: '综合' },
+  { id: 'comprehensive', label: '综合', subject: '社会工作综合能力' },
 ];
 
 export interface QuestionOption {
@@ -41,6 +41,8 @@ export interface SocialWorkQuestion {
   practiceFocus?: string;
 }
 
+export type PublicSocialWorkQuestion = Omit<SocialWorkQuestion, 'answer' | 'explanation' | 'sourceExcerpt'>;
+
 export interface ProgressRow {
   attempts: number;
   correct: number;
@@ -67,26 +69,28 @@ export function calculateWeight(progress?: ProgressRow, now = Date.now()): numbe
 }
 
 export function createSession(
-  bank: SocialWorkQuestion[],
+  bank: PublicSocialWorkQuestion[],
   progress: ProgressMap,
   random: () => number = Math.random,
   category: SubjectCategory = 'comprehensive',
-): SocialWorkQuestion[] {
+): PublicSocialWorkQuestion[] {
   const scopedBank = filterQuestionsByCategory(bank, category);
   return createFixedCountSession(scopedBank, progress, random);
 }
 
 export function filterQuestionsByCategory(
-  bank: SocialWorkQuestion[],
+  bank: PublicSocialWorkQuestion[],
   category: SubjectCategory,
-): SocialWorkQuestion[] {
-  const subject = SUBJECT_CATEGORIES.find((item) => item.id === category)?.subject;
-  if (!subject) return bank;
-  return bank.filter((question) => question.subject === subject);
+): PublicSocialWorkQuestion[] {
+  return bank.filter((question) => question.subject === getSubjectForCategory(category));
 }
 
 export function getCategoryLabel(category: SubjectCategory): string {
   return SUBJECT_CATEGORIES.find((item) => item.id === category)?.label ?? '综合';
+}
+
+export function getSubjectForCategory(category: SubjectCategory): string {
+  return SUBJECT_CATEGORIES.find((item) => item.id === category)?.subject ?? '社会工作综合能力';
 }
 
 export function gradeAnswer(
@@ -124,13 +128,13 @@ export function updateProgressAfterAnswer(
 }
 
 function createFixedCountSession(
-  bank: SocialWorkQuestion[],
+  bank: PublicSocialWorkQuestion[],
   progress: ProgressMap,
   random: () => number,
-): SocialWorkQuestion[] {
+): PublicSocialWorkQuestion[] {
   if (bank.length === 0) throw new Error('该大类暂无题目');
   const selectedKnowledgePoints = new Set<string>();
-  const session: SocialWorkQuestion[] = [];
+  const session: PublicSocialWorkQuestion[] = [];
 
   for (const [type, count] of Object.entries(QUESTION_COUNTS) as Array<[QuestionType, number]>) {
     const groups = groupQuestionsByKnowledgePoint(
@@ -151,14 +155,14 @@ function createFixedCountSession(
 }
 
 function pickWeightedKnowledgePoint(
-  groups: Map<string, SocialWorkQuestion[]>,
+  groups: Map<string, PublicSocialWorkQuestion[]>,
   count: number,
   progress: ProgressMap,
   random: () => number,
   now = Date.now(),
-): SocialWorkQuestion[] {
+): PublicSocialWorkQuestion[] {
   const pool = [...groups.entries()];
-  const selected: SocialWorkQuestion[] = [];
+  const selected: PublicSocialWorkQuestion[] = [];
 
   while (selected.length < count) {
     const totalWeight = pool.reduce((sum, [knowledgePointId]) => sum + calculateWeight(progress[knowledgePointId], now), 0);
@@ -180,8 +184,8 @@ function pickWeightedKnowledgePoint(
   return selected;
 }
 
-function groupQuestionsByKnowledgePoint(candidates: SocialWorkQuestion[]): Map<string, SocialWorkQuestion[]> {
-  const groups = new Map<string, SocialWorkQuestion[]>();
+function groupQuestionsByKnowledgePoint(candidates: PublicSocialWorkQuestion[]): Map<string, PublicSocialWorkQuestion[]> {
+  const groups = new Map<string, PublicSocialWorkQuestion[]>();
   for (const question of candidates) {
     const rows = groups.get(question.knowledgePointId) ?? [];
     rows.push(question);
@@ -206,4 +210,3 @@ function normalizeAnswerValue(
   const option = question.options?.find((item) => String(item.id) === String(value));
   return option ? String(option.text) : String(value);
 }
-

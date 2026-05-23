@@ -5,8 +5,23 @@ export interface AllowedUser {
   studyCodeHash: string;
 }
 
+const allowedUsers = parseAllowedUsers(process.env.SOCIAL_WORK_USERS_JSON);
+
 export function getAllowedUsers(): Map<string, AllowedUser> {
-  const raw = process.env.SOCIAL_WORK_USERS_JSON;
+  return allowedUsers;
+}
+
+export function isAllowedDisplayName(displayName: string): boolean {
+  return allowedUsers.has(normalizeName(displayName));
+}
+
+export function verifyAllowedUser(displayName: string, studyCode: string): AllowedUser | null {
+  const allowedUser = allowedUsers.get(normalizeName(displayName));
+  if (!allowedUser) return null;
+  return bcrypt.compareSync(studyCode, allowedUser.studyCodeHash) ? allowedUser : null;
+}
+
+function parseAllowedUsers(raw: string | undefined): Map<string, AllowedUser> {
   if (!raw) return new Map();
 
   const parsed = JSON.parse(raw) as Record<string, string>;
@@ -18,17 +33,6 @@ export function getAllowedUsers(): Map<string, AllowedUser> {
   );
 }
 
-export function isAllowedDisplayName(displayName: string): boolean {
-  return getAllowedUsers().has(normalizeName(displayName));
-}
-
-export function verifyAllowedUser(displayName: string, studyCode: string): AllowedUser | null {
-  const allowedUser = getAllowedUsers().get(normalizeName(displayName));
-  if (!allowedUser) return null;
-  return bcrypt.compareSync(studyCode, allowedUser.studyCodeHash) ? allowedUser : null;
-}
-
 function normalizeName(value: string): string {
   return value.trim();
 }
-

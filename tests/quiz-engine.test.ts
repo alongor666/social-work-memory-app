@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { QUESTION_COUNTS, createSession, gradeAnswer, updateProgressAfterAnswer, type SocialWorkQuestion } from '../src/shared/quiz-engine';
+import { QUESTION_COUNTS, createSession, getSubjectForCategory, gradeAnswer, updateProgressAfterAnswer, type SocialWorkQuestion } from '../src/shared/quiz-engine';
 
 const bank: SocialWorkQuestion[] = [
   ...Array.from({ length: 100 }, (_, index) => ({
@@ -66,5 +66,9 @@ describe('quiz engine', () => {
       streakCorrect: 0,
       lastAnsweredAt: 2,
     });
+  });
+
+  it('maps comprehensive category to the question bank subject name', () => {
+    expect(getSubjectForCategory('comprehensive')).toBe('社会工作综合能力');
   });
 });

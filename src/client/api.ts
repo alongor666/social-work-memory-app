@@ -1,4 +1,4 @@
-import type { ProgressMap, SocialWorkQuestion } from '../shared/quiz-engine';
+import type { ProgressMap, PublicSocialWorkQuestion, SocialWorkQuestion } from '../shared/quiz-engine';
 
 const TOKEN_KEY = 'sw-study-token-v1';
 const LEARNER_KEY = 'sw-study-learner-v1';
@@ -18,7 +18,7 @@ export interface MistakeBookItem {
   lastAnsweredAt: number;
   lastWrongAt: number;
   variants: number;
-  question: SocialWorkQuestion;
+  question: PublicSocialWorkQuestion & { explanation?: string };
 }
 
 interface ApiEnvelope<T> {
@@ -30,6 +30,19 @@ interface ApiEnvelope<T> {
 interface AuthPayload {
   learner: StudyLearner;
   token: string;
+  progress: ProgressMap;
+}
+
+export class ApiError extends Error {
+  constructor(message: string, public readonly status: number) {
+    super(message);
+  }
+}
+
+export interface AnswerFeedback {
+  isCorrect: boolean;
+  correctAnswer: SocialWorkQuestion['answer'];
+  explanation: string;
   progress: ProgressMap;
 }
 
@@ -62,8 +75,8 @@ export async function loginLearner(displayName: string, studyCode: string): Prom
   });
 }
 
-export async function fetchQuestions(token: string): Promise<SocialWorkQuestion[]> {
-  const payload = await request<{ questions: SocialWorkQuestion[] }>('/api/social-work/questions', {}, token);
+export async function fetchQuestions(token: string): Promise<PublicSocialWorkQuestion[]> {
+  const payload = await request<{ questions: PublicSocialWorkQuestion[] }>('/api/social-work/questions', {}, token);
   return payload.questions;
 }
 
@@ -81,19 +94,14 @@ export async function recordAnswer(
   token: string,
   body: {
     questionId: string;
-    knowledgePointId: string;
-    questionType: string;
     selectedAnswer: unknown;
-    correctAnswer: unknown;
-    isCorrect: boolean;
     answeredAt: number;
   },
-): Promise<ProgressMap> {
-  const payload = await request<{ progress: ProgressMap }>('/api/social-work/answers', {
+): Promise<AnswerFeedback> {
+  return request<AnswerFeedback>('/api/social-work/answers', {
     method: 'POST',
     body: JSON.stringify(body),
   }, token);
-  return payload.progress;
 }
 
 async function request<T>(path: string, options: RequestInit = {}, token?: string): Promise<T> {
@@ -106,9 +114,13 @@ async function request<T>(path: string, options: RequestInit = {}, token?: strin
     },
   });
   const payload = await response.json() as ApiEnvelope<T>;
+  if (response.status === 401) {
+    clearStoredAuth();
+    window.dispatchEvent(new CustomEvent('sw-auth-expired'));
+    throw new ApiError(payload.error?.message ?? '学习会话已失效，请重新登录', 401);
+  }
   if (!response.ok || !payload.success || !payload.data) {
-    throw new Error(payload.error?.message ?? '请求失败');
+    throw new ApiError(payload.error?.message ?? '请求失败', response.status);
   }
   return payload.data;
 }
-

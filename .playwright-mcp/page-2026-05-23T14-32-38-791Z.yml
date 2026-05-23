@@ -1,0 +1,129 @@
+- generic [ref=e44]:
+  - generic [ref=e45]:
+    - generic [ref=e46]:
+      - generic [ref=e47]:
+        - img [ref=e48]
+        - generic [ref=e56]:
+          - generic [ref=e57]: 好社工
+          - generic [ref=e58]: 有爱心
+      - generic [ref=e59]:
+        - button "切换主题" [ref=e60] [cursor=pointer]:
+          - img [ref=e61]
+        - button "退出" [ref=e63] [cursor=pointer]:
+          - img [ref=e64]
+    - generic [ref=e67]:
+      - paragraph [ref=e68]: 今晚加点料
+      - heading "收个尾，再走 50 题。" [level=1] [ref=e69]
+      - paragraph [ref=e70]: 晚上的脑子比早上慢半拍，慢慢来。
+    - generic [ref=e73]:
+      - generic [ref=e74]:
+        - img [ref=e75]
+        - generic [ref=e134]:
+          - generic [ref=e135]: 0%
+          - generic [ref=e136]: 整体掌握度
+          - generic [ref=e137]: 150 个知识点
+      - generic [ref=e138]:
+        - generic [ref=e139]:
+          - generic [ref=e140]:
+            - img [ref=e141]
+            - text: 累计作答
+          - generic [ref=e143]:
+            - generic [ref=e144]: "0"
+            - generic [ref=e145]: 题
+        - generic [ref=e147]:
+          - generic [ref=e148]:
+            - img [ref=e149]
+            - text: 累计答对
+          - generic [ref=e152]:
+            - generic [ref=e153]: "0"
+            - generic [ref=e154]: / 0
+        - generic [ref=e156]:
+          - generic [ref=e157]:
+            - img [ref=e158]
+            - text: 错题本
+          - generic [ref=e160]:
+            - generic [ref=e161]: "0"
+            - generic [ref=e162]: 个
+    - generic [ref=e163]:
+      - generic [ref=e164]:
+        - heading "三科手感" [level=2] [ref=e165]
+        - generic [ref=e166]: 圈一个开始
+      - generic [ref=e167]:
+        - generic [ref=e168]:
+          - generic [ref=e169]:
+            - generic [ref=e170]: 法律法规
+            - generic [ref=e172]: 0%
+          - generic [ref=e173]:
+            - generic [ref=e174]: 实务
+            - generic [ref=e176]: 0%
+          - generic [ref=e177]:
+            - generic [ref=e178]: 综合
+            - generic [ref=e180]: 0%
+        - generic [ref=e182]:
+          - button "法律法规 150 题" [ref=e183] [cursor=pointer]:
+            - generic [ref=e184]: 法律法规
+            - generic [ref=e185]: 150 题
+          - button "实务 150 题" [ref=e186] [cursor=pointer]:
+            - generic [ref=e187]: 实务
+            - generic [ref=e188]: 150 题
+          - button "综合 150 题" [ref=e189] [cursor=pointer]:
+            - generic [ref=e190]: 综合
+            - generic [ref=e191]: 150 题
+    - generic [ref=e192]:
+      - generic [ref=e193]:
+        - heading "知识点打点" [level=2] [ref=e194]
+        - generic [ref=e195]:
+          - generic [ref=e196]: 弱
+          - generic [ref=e198]: 中
+          - generic [ref=e200]: 稳
+      - generic [ref=e202]:
+        - generic [ref=e203]:
+          - generic "最低生活保 · 0%" [ref=e204]:
+            - generic [ref=e206]: 最低生活保
+          - generic "特困人员救 · 0%" [ref=e207]:
+            - generic [ref=e209]: 特困人员救
+          - generic "临时救助制 · 0%" [ref=e210]:
+            - generic [ref=e212]: 临时救助制
+          - generic "医疗救助衔 · 0%" [ref=e213]:
+            - generic [ref=e215]: 医疗救助衔
+          - generic "教育救助对 · 0%" [ref=e216]:
+            - generic [ref=e218]: 教育救助对
+          - generic "住房救助方 · 0%" [ref=e219]:
+            - generic [ref=e221]: 住房救助方
+          - generic "就业救助目 · 0%" [ref=e222]:
+            - generic [ref=e224]: 就业救助目
+          - generic "未成年人保 · 0%" [ref=e225]:
+            - generic [ref=e227]: 未成年人保
+          - generic "困境儿童保 · 0%" [ref=e228]:
+            - generic [ref=e230]: 困境儿童保
+          - generic "老年人权益 · 0%" [ref=e231]:
+            - generic [ref=e233]: 老年人权益
+          - generic "残疾人康复 · 0%" [ref=e234]:
+            - generic [ref=e236]: 残疾人康复
+          - generic "妇女权益保 · 0%" [ref=e237]:
+            - generic [ref=e239]: 妇女权益保
+          - generic "反家庭暴力 · 0%" [ref=e240]:
+            - generic [ref=e242]: 反家庭暴力
+          - generic "婚姻登记基 · 0%" [ref=e243]:
+            - generic [ref=e245]: 婚姻登记基
+          - generic "收养关系成 · 0%" [ref=e246]:
+            - generic [ref=e248]: 收养关系成
+          - generic "人民调解自 · 0%" [ref=e249]:
+            - generic [ref=e251]: 人民调解自
+          - generic "信访事项依 · 0%" [ref=e252]:
+            - generic [ref=e254]: 信访事项依
+          - generic "突发事件应 · 0%" [ref=e255]:
+            - generic [ref=e257]: 突发事件应
+        - generic [ref=e258]:
+          - generic [ref=e259]: 共 150 个
+          - generic [ref=e260]: 0 掌握 · 0 待巩固 · 150 未练
+    - button "错题本 0 个知识点回炉 连对两次自动出本。点击进入查看 →" [ref=e262] [cursor=pointer]:
+      - generic [ref=e264]:
+        - img [ref=e266]
+        - generic [ref=e268]:
+          - generic [ref=e269]: 错题本
+          - heading "0 个知识点回炉" [level=3] [ref=e270]
+          - paragraph [ref=e271]: 连对两次自动出本。点击进入查看 →
+  - button "开始今天的 50 题 · 35 单 · 15 多" [ref=e289] [cursor=pointer]:
+    - generic [ref=e290]: 开始今天的 50 题
+    - generic [ref=e291]: · 35 单 · 15 多
