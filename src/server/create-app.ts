@@ -13,6 +13,7 @@ const DEFAULT_LOGIN_RATE_LIMIT = {
   maxAttempts: 5,
   windowMs: 60_000,
 };
+const DEFAULT_SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
 const credentialsSchema = z.object({
   displayName: z.string().min(1).max(32),
@@ -27,10 +28,13 @@ const answerSchema = z.object({
 
 interface StudyRequest extends Request {
   learner?: { id: string; displayName: string };
+  sessionToken?: string;
 }
 
 interface CreateAppOptions {
   storePath?: string;
+  sessionTtlMs?: number;
+  adminCleanupToken?: string;
   loginRateLimit?: {
     maxAttempts: number;
     windowMs: number;
@@ -41,6 +45,8 @@ export function createSocialWorkApp(options: CreateAppOptions = {}): express.Exp
   const app = express();
   const store = new StudyStore(options.storePath ?? getStudyStorePath());
   const loginRateLimiter = createLoginRateLimiter(options.loginRateLimit ?? DEFAULT_LOGIN_RATE_LIMIT);
+  const sessionTtlMs = options.sessionTtlMs ?? DEFAULT_SESSION_TTL_MS;
+  const adminCleanupToken = options.adminCleanupToken ?? process.env.SOCIAL_WORK_ADMIN_CLEANUP_TOKEN;
 
   app.use(express.json({ limit: '1mb' }));
   app.use(cors({
@@ -65,7 +71,7 @@ export function createSocialWorkApp(options: CreateAppOptions = {}): express.Exp
 
     loginRateLimiter.recordSuccess(req);
     const learner = store.ensureLearnerWithHash(allowedUser.displayName, allowedUser.studyCodeHash);
-    const token = store.createSession(learner.id);
+    const token = store.createSession(learner.id, sessionTtlMs);
     res.json({
       success: true,
       data: {
@@ -75,6 +81,19 @@ export function createSocialWorkApp(options: CreateAppOptions = {}): express.Exp
       },
     });
   }));
+
+  app.post('/api/social-work/logout', requireStudySession, (req: StudyRequest, res) => {
+    store.revokeSession(req.sessionToken!);
+    res.json({ success: true, data: { revoked: true } });
+  });
+
+  app.post('/api/social-work/sessions/cleanup', (req, res, next) => {
+    if (!adminCleanupToken || req.get('x-social-work-admin-token') !== adminCleanupToken) {
+      next(new AppError(403, '无权清理登录会话'));
+      return;
+    }
+    res.json({ success: true, data: { removed: store.cleanupExpiredSessions() } });
+  });
 
   app.get('/api/social-work/questions', requireStudySession, (_req, res) => {
     res.json({ success: true, data: { questions: loadPublicQuestionBank() } });
@@ -166,6 +185,7 @@ export function createSocialWorkApp(options: CreateAppOptions = {}): express.Exp
       return;
     }
     req.learner = learner;
+    req.sessionToken = token;
     next();
   }
 

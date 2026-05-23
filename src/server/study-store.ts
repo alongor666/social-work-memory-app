@@ -5,6 +5,7 @@ import bcrypt from 'bcrypt';
 import type { ProgressRow } from '../shared/quiz-engine.js';
 
 const STORE_WARN_THRESHOLD_BYTES = 10 * 1024 * 1024;
+const DEFAULT_SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
 export interface StudyLearner {
   id: string;
@@ -44,6 +45,8 @@ interface StoredSession {
   learnerId: string;
   createdAt: string;
   lastSeenAt: string;
+  expiresAt: string;
+  revokedAt?: string;
 }
 
 interface StoreData {
@@ -94,27 +97,49 @@ export class StudyStore {
     return toPublicLearner(learner);
   }
 
-  createSession(learnerId: string): string {
+  createSession(learnerId: string, ttlMs = DEFAULT_SESSION_TTL_MS): string {
     this.ensureLearner(learnerId);
+    const createdAt = Date.now();
     const token = `sws_${crypto.randomBytes(32).toString('hex')}`;
     this.data.sessions.push({
       token,
       learnerId,
-      createdAt: nowIso(),
-      lastSeenAt: nowIso(),
+      createdAt: isoFromMs(createdAt),
+      lastSeenAt: isoFromMs(createdAt),
+      expiresAt: isoFromMs(createdAt + ttlMs),
     });
     this.flush();
     return token;
   }
 
   getLearnerBySession(token: string): StudyLearner | null {
+    this.cleanupExpiredSessions();
     const session = this.data.sessions.find((item) => item.token === token);
     if (!session) return null;
+    if (session.revokedAt || isExpired(session.expiresAt)) return null;
     const learner = this.data.learners.find((item) => item.id === session.learnerId);
     if (!learner) return null;
     session.lastSeenAt = nowIso();
     this.flush();
     return toPublicLearner(learner);
+  }
+
+  revokeSession(token: string): boolean {
+    const session = this.data.sessions.find((item) => item.token === token);
+    if (!session || session.revokedAt) return false;
+    session.revokedAt = nowIso();
+    this.flush();
+    return true;
+  }
+
+  cleanupExpiredSessions(now = Date.now()): number {
+    const before = this.data.sessions.length;
+    this.data.sessions = this.data.sessions.filter((session) =>
+      !session.revokedAt && new Date(session.expiresAt).getTime() > now,
+    );
+    const removed = before - this.data.sessions.length;
+    if (removed > 0) this.flush();
+    return removed;
   }
 
   recordAnswer(input: AnswerInput): void {
@@ -191,7 +216,7 @@ export class StudyStore {
 
   private load(): StoreData {
     try {
-      return JSON.parse(readFileSync(this.storePath, 'utf8')) as StoreData;
+      return normalizeStoreData(JSON.parse(readFileSync(this.storePath, 'utf8')) as Partial<StoreData>);
     } catch {
       return { learners: [], sessions: [], answerHistory: [], progress: {} };
     }
@@ -226,4 +251,24 @@ function cloneJson<T>(value: T): T {
 
 function nowIso(): string {
   return new Date().toISOString();
+}
+
+function isoFromMs(value: number): string {
+  return new Date(value).toISOString();
+}
+
+function isExpired(expiresAt: string): boolean {
+  return new Date(expiresAt).getTime() <= Date.now();
+}
+
+function normalizeStoreData(data: Partial<StoreData>): StoreData {
+  return {
+    learners: data.learners ?? [],
+    sessions: (data.sessions ?? []).map((session) => ({
+      ...session,
+      expiresAt: session.expiresAt ?? isoFromMs(new Date(session.createdAt).getTime() + DEFAULT_SESSION_TTL_MS),
+    })),
+    answerHistory: data.answerHistory ?? [],
+    progress: data.progress ?? {},
+  };
 }

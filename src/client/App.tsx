@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { SUBJECT_CATEGORIES, createSession, type ProgressMap, type PublicSocialWorkQuestion, type SubjectCategory } from '../shared/quiz-engine';
-import { clearStoredAuth, fetchMistakes, fetchProgress, fetchQuestions, loadStoredAuth, loginLearner, recordAnswer, saveStoredAuth, type MistakeBookItem, type StudyLearner } from './api';
+import { clearStoredAuth, fetchMistakes, fetchProgress, fetchQuestions, loadStoredAuth, loginLearner, logoutLearner, recordAnswer, saveStoredAuth, type MistakeBookItem, type StudyLearner } from './api';
 import { IconDaisy } from './components/ui';
 import { HomeScreen } from './screens/HomeScreen';
 import { LoginScreen } from './screens/LoginScreen';
@@ -181,6 +181,22 @@ export const App: React.FC = () => {
     }
   }
 
+  async function handleLogout() {
+    const currentToken = token;
+    clearStoredAuth();
+    setLearner(null);
+    setToken('');
+    setProgress({});
+    setMistakes([]);
+    setMode('home');
+    if (!currentToken) return;
+    try {
+      await logoutLearner(currentToken);
+    } catch {
+      // 本地退出优先，服务端 401/网络失败不阻塞用户离开当前会话。
+    }
+  }
+
   function nextQuestion() {
     if (currentIndex >= session.length - 1) {
       setQuizElapsed(Date.now() - quizStartedAt);
@@ -260,7 +276,7 @@ export const App: React.FC = () => {
       subjects={SUBJECT_CATEGORIES} questions={questions} mistakes={mistakes}
       selectedCategory={selectedCategory} onSelectCategory={setSelectedCategory}
       onStart={() => startQuiz()} onOpenMistakes={() => setMode('mistakes')}
-      onLogout={() => { clearStoredAuth(); setLearner(null); setToken(''); setProgress({}); setMistakes([]); }}
+      onLogout={handleLogout}
       onToggleTheme={() => setTheme((t) => t === 'light' ? 'dark' : 'light')}
       theme={theme}
     />

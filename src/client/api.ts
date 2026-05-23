@@ -75,6 +75,10 @@ export async function loginLearner(displayName: string, studyCode: string): Prom
   });
 }
 
+export async function logoutLearner(token: string): Promise<void> {
+  await request<{ revoked: boolean }>('/api/social-work/logout', { method: 'POST' }, token);
+}
+
 export async function fetchQuestions(token: string): Promise<PublicSocialWorkQuestion[]> {
   const payload = await request<{ questions: PublicSocialWorkQuestion[] }>('/api/social-work/questions', {}, token);
   return payload.questions;

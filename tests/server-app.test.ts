@@ -100,7 +100,7 @@ describe('social work API', () => {
   });
 
   it('rate limits repeated failed login attempts by IP', async () => {
-    const server = await startServer({ maxAttempts: 2, windowMs: 60_000 });
+    const server = await startServer({ loginRateLimit: { maxAttempts: 2, windowMs: 60_000 } });
 
     for (let index = 0; index < 2; index += 1) {
       const response = await server.request('/api/social-work/login', {
@@ -115,6 +115,52 @@ describe('social work API', () => {
       body: JSON.stringify({ displayName: 'alice', studyCode: 'wrong' }),
     });
     expect(limited.status).toBe(429);
+  });
+
+  it('rejects expired session tokens on protected routes', async () => {
+    const server = await startServer({ sessionTtlMs: -1 });
+    const token = await login(server);
+
+    const response = await server.request('/api/social-work/progress', {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const payload = await response.json() as { error: { message: string } };
+
+    expect(response.status).toBe(401);
+    expect(payload.error.message).toBe('学习会话已失效，请重新登录');
+  });
+
+  it('revokes the current session on logout', async () => {
+    const server = await startServer();
+    const token = await login(server);
+
+    const logout = await server.request('/api/social-work/logout', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    expect(logout.status).toBe(200);
+
+    const progress = await server.request('/api/social-work/progress', {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    expect(progress.status).toBe(401);
+  });
+
+  it('requires an admin cleanup token before pruning expired sessions', async () => {
+    const server = await startServer({ sessionTtlMs: -1, adminCleanupToken: 'cleanup-secret' });
+    await login(server);
+
+    const forbidden = await server.request('/api/social-work/sessions/cleanup', { method: 'POST' });
+    expect(forbidden.status).toBe(403);
+
+    const cleanup = await server.request('/api/social-work/sessions/cleanup', {
+      method: 'POST',
+      headers: { 'X-Social-Work-Admin-Token': 'cleanup-secret' },
+    });
+    const payload = await cleanup.json() as { data: { removed: number } };
+
+    expect(cleanup.status).toBe(200);
+    expect(payload.data.removed).toBe(1);
   });
 });
 
@@ -137,14 +183,23 @@ describe('login rate limiter', () => {
   });
 });
 
-async function startServer(rateLimit?: { maxAttempts: number; windowMs: number }): Promise<TestServer> {
+async function startServer(options: {
+  loginRateLimit?: { maxAttempts: number; windowMs: number };
+  sessionTtlMs?: number;
+  adminCleanupToken?: string;
+} = {}): Promise<TestServer> {
   vi.resetModules();
   process.env.SOCIAL_WORK_USERS_JSON = JSON.stringify({
     alice: bcrypt.hashSync('secret', 4),
   });
   const storePath = join(mkdtempSync(join(tmpdir(), 'social-work-test-')), 'store.json');
   const { createSocialWorkApp } = await import('../src/server/create-app');
-  const app = createSocialWorkApp({ storePath, loginRateLimit: rateLimit });
+  const app = createSocialWorkApp({
+    storePath,
+    loginRateLimit: options.loginRateLimit,
+    sessionTtlMs: options.sessionTtlMs,
+    adminCleanupToken: options.adminCleanupToken,
+  });
   const server = await new Promise<Server>((resolve) => {
     const listener = app.listen(0, '127.0.0.1', () => resolve(listener));
   });
