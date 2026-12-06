@@ -41,3 +41,9 @@ PORT=3100 DATA_DIR=/var/lib/social-work-memory-app npm start
 
 真实登录用户通过 `SOCIAL_WORK_USERS_JSON` 注入，格式为登录名到 bcrypt hash 的 JSON 对象。
 
+### VPS 出站代理
+
+现有服务端功能使用本地数据，按上面的配置即可运行。若后续有获准的外部依赖确需代理，与 VPS 主机共享网络命名空间的服务可使用主机 `mihomo.service` 提供的 HTTP 代理 `http://127.0.0.1:7890` 或 SOCKS5 代理 `socks5h://127.0.0.1:7890`。
+
+只在需要代理的服务端客户端或作业中配置代理，保留本机和内网依赖的直连。接入后用实际客户端对目标服务执行一次最小只读请求，并复测 `/health`。
+
